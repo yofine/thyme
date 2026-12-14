@@ -117,64 +117,64 @@
     }
     var body: some View {
       conversation
-      .onDisappear { stream.reset(); voice.cancel() }
-      .onChange(of: scene) { _, phase in if phase == .background { voice.cancel() } }
-      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
-        voice.cancel()
-      }
-      .alert("语音功能需要百炼 Token Plan", isPresented: $needsVoiceKey) {
-        Button("去设置") { store.navigate(.modelSettings) }
-        Button("取消", role: .cancel) {}
-      } message: {
-        Text("请在「模型与云电脑」中填写 sk-sp- 开头的套餐密钥。")
-      }
-      .alert("语音提示", isPresented: Binding(get: { voice.error != nil }, set: { if !$0 { voice.error = nil } })) {
-        Button("好") { voice.error = nil }
-      } message: { Text(voice.error ?? "") }
-      .overlayPreferenceValue(PressedBubble.self) { anchor in
-        if let m = pressed, let anchor {
-          GeometryReader { g in
-            let frame = g[anchor]
-            let available = g.size.height
-            let count: CGFloat = m.role == "assistant" ? 6 : 5
-            let height = min(count * actionHeight + 4, available - 18)
-            let above = frame.minY - 12 - height
-            let below = frame.maxY + 12
-            let y = above >= 0 ? above : min(max(0, below), available - height - 4)
-            let width = min(max(196, actionHeight * 4.25), g.size.width - 38)
-            ZStack(alignment: .topLeading) {
-              Color(hex: 0x1D251B).opacity(0.24).ignoresSafeArea()
-                .overlay(alignment: .topLeading) {
-                  RoundedRectangle(cornerRadius: 18).frame(width: frame.width, height: frame.height)
-                    .offset(x: frame.minX, y: frame.minY).blendMode(.destinationOut)
-                }.compositingGroup().contentShape(Rectangle()).onTapGesture { pressed = nil }
-              ScrollView {
-                VStack(spacing: 0) {
-                  messageActions(m)
-                }.padding(.horizontal, 18)
-              }.scrollBounceBehavior(.basedOnSize).frame(width: width, height: height)
-                .background(.white, in: RoundedRectangle(cornerRadius: 22)).shadow(
-                  color: Theme.ink.opacity(0.14), radius: 17, y: 6
-                )
-                .offset(x: m.role == "user" ? g.size.width - 19 - width : 19, y: y)
-            }.accessibilityAddTraits(.isModal).accessibilityAction(.escape) { pressed = nil }
-          }
+        .onDisappear { stream.reset(); voice.cancel() }
+        .onChange(of: scene) { _, phase in if phase == .background { voice.cancel() } }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
+          voice.cancel()
         }
-      }.animation(reduced ? nil : .easeOut(duration: 0.14), value: pressed?.id)
-      .onChange(of: menuVisible) { _, v in if !v { pressed = nil } }
-      .onChange(of: pressed?.id) { _, v in menuVisible = v != nil }.onDisappear {
-        menuVisible = false
-      }
-      .sheet(item: $forwarding) { msg in
-        SharePanel(message: msg)
-      }
-      .confirmationDialog(
-        "删除这条消息？",
-        isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-        presenting: removing
-      ) { msg in
-        Button("删除消息", role: .destructive) { store.deleteMessage(msg.id) }
-      }
+        .alert("语音功能需要百炼 Token Plan", isPresented: $needsVoiceKey) {
+          Button("去设置") { store.navigate(.modelSettings) }
+          Button("取消", role: .cancel) {}
+        } message: {
+          Text("请在「模型与云电脑」中填写 sk-sp- 开头的套餐密钥。")
+        }
+        .alert("语音提示", isPresented: Binding(get: { voice.error != nil }, set: { if !$0 { voice.error = nil } })) {
+          Button("好") { voice.error = nil }
+        } message: { Text(voice.error ?? "") }
+        .overlayPreferenceValue(PressedBubble.self) { anchor in
+          if let m = pressed, let anchor {
+            GeometryReader { g in
+              let frame = g[anchor]
+              let available = g.size.height
+              let count: CGFloat = m.role == "assistant" ? 6 : 5
+              let height = min(count * actionHeight + 4, available - 18)
+              let above = frame.minY - 12 - height
+              let below = frame.maxY + 12
+              let y = above >= 0 ? above : min(max(0, below), available - height - 4)
+              let width = min(max(196, actionHeight * 4.25), g.size.width - 38)
+              ZStack(alignment: .topLeading) {
+                Color(hex: 0x1D251B).opacity(0.24).ignoresSafeArea()
+                  .overlay(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 18).frame(width: frame.width, height: frame.height)
+                      .offset(x: frame.minX, y: frame.minY).blendMode(.destinationOut)
+                  }.compositingGroup().contentShape(Rectangle()).onTapGesture { pressed = nil }
+                ScrollView {
+                  VStack(spacing: 0) {
+                    messageActions(m)
+                  }.padding(.horizontal, 18)
+                }.scrollBounceBehavior(.basedOnSize).frame(width: width, height: height)
+                  .background(.white, in: RoundedRectangle(cornerRadius: 22)).shadow(
+                    color: Theme.ink.opacity(0.14), radius: 17, y: 6
+                  )
+                  .offset(x: m.role == "user" ? g.size.width - 19 - width : 19, y: y)
+              }.accessibilityAddTraits(.isModal).accessibilityAction(.escape) { pressed = nil }
+            }
+          }
+        }.animation(reduced ? nil : .easeOut(duration: 0.14), value: pressed?.id)
+        .onChange(of: menuVisible) { _, v in if !v { pressed = nil } }
+        .onChange(of: pressed?.id) { _, v in menuVisible = v != nil }.onDisappear {
+          menuVisible = false
+        }
+        .sheet(item: $forwarding) { msg in
+          SharePanel(message: msg)
+        }
+        .confirmationDialog(
+          "删除这条消息？",
+          isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+          presenting: removing
+        ) { msg in
+          Button("删除消息", role: .destructive) { store.deleteMessage(msg.id) }
+        }
     }
     @ViewBuilder private func messageActions(_ m: ChatMessage) -> some View {
       row("复制", "doc.on.doc") { copyText(m.text) }
@@ -417,42 +417,48 @@
       action(client)
     }
     private var textComposer: some View {
-        HStack(spacing: 4) {
-          CircleControl(icon: "plus", label: "添加附件") {
-            focus = false
-            store.importAttachment = true
-          }.disabled(!store.canSend)
-          TextField(
-            "发消息给 thyme", text: $store.draft,
-            prompt: Text("发消息给 thyme").foregroundColor(Theme.secondary)
-          ).textFieldStyle(.plain).focused($focus)
-            .submitLabel(.send).onSubmit { send() }
-          if voice.speaking != nil {
-            CircleControl(icon: "stop.circle", label: "停止朗读") { voice.cancel() }
-          } else {
-            CircleControl(icon: "mic", label: "语音输入") {
-              focus = false
-              withAudio { client in
-                voice.record(using: client) { [weak store] text in
-                  guard let store else { return }
-                  if let last = store.draft.last, !last.isWhitespace { store.draft += " " }
-                  store.draft += text
+      HStack(spacing: 4) {
+        CircleControl(icon: "plus", label: "添加附件") {
+          focus = false
+          store.importAttachment = true
+        }.disabled(!store.canSend)
+        TextField(
+          "发消息给 thyme", text: $store.draft,
+          prompt: Text("发消息给 thyme").foregroundColor(Theme.secondary)
+        ).textFieldStyle(.plain).focused($focus)
+          .submitLabel(.send).onSubmit { send() }
+        if voice.speaking != nil {
+          CircleControl(icon: "stop.circle", label: "停止朗读") { voice.cancel() }
+              .overlay {
+                if case .loading = voice.phase {
+                  ProgressView().controlSize(.small).allowsHitTesting(false)
+                    .frame(width: 16, height: 16).offset(x: 13, y: -10)
                 }
+              }
+        } else {
+          CircleControl(icon: "mic", label: "语音输入") {
+            focus = false
+            withAudio { client in
+              voice.record(using: client) { [weak store] text in
+                guard let store else { return }
+                if let last = store.draft.last, !last.isWhitespace { store.draft += " " }
+                store.draft += text
               }
             }
           }
-          Button {
-            if showStop { store.stop() } else { send() }
-          } label: {
-            Image(systemName: showStop ? "stop.fill" : "arrow.up").font(
-              .system(size: 18, weight: .semibold)
-            )
-            .foregroundStyle(.white).frame(width: 38, height: 38).background(
-              Color(hex: Season.tones[Season.current(season)]), in: Circle()
-            )
-            .frame(width: 44, height: 44)
-          }.accessibilityLabel(showStop ? "停止所有任务" : "发送")
-        }.padding(5)
+        }
+        Button {
+          if showStop { store.stop() } else { send() }
+        } label: {
+          Image(systemName: showStop ? "stop.fill" : "arrow.up").font(
+            .system(size: 18, weight: .semibold)
+          )
+          .foregroundStyle(.white).frame(width: 38, height: 38).background(
+            Color(hex: Season.tones[Season.current(season)]), in: Circle()
+          )
+          .frame(width: 44, height: 44)
+        }.accessibilityLabel(showStop ? "停止所有任务" : "发送")
+      }.padding(5)
     }
     func send() {
       guard !voice.dictating, store.canSend,

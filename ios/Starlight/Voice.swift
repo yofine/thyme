@@ -78,7 +78,14 @@
         }
         let output: Output
       }
-      let url = try JSONDecoder().decode(Response.self, from: result).output.audio.url
+      var url = try JSONDecoder().decode(Response.self, from: result).output.audio.url
+      // Beijing Token Plan can sign an HTTP OSS link. Keep the signed path and query intact.
+      if url.scheme == "http", url.host == "dashscope-result-bj.oss-cn-beijing.aliyuncs.com",
+        url.port == nil, var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+      {
+        components.scheme = "https"
+        if let secure = components.url { url = secure }
+      }
       guard url.scheme == "https", url.host != nil, url.user == nil, url.password == nil
       else { throw APIError.message("语音地址无效。") }
       // The signed media URL must not receive the Token Plan authorization header.
@@ -219,6 +226,12 @@
       Task { @MainActor in
         guard self.recorder === recorder else { return }
         if flag { self.finishRecording() } else { self.fail("录音中断，请重试。") }
+      }
+    }
+
+    nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
+      Task { @MainActor in
+        if self.recorder === recorder { self.fail("录音中断，请重试。") }
       }
     }
 

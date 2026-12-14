@@ -13,6 +13,8 @@ test('duplex Pi: launch, interleave chat, child question, parent reply, hidden r
   const previous = process.env.THYME_DESKTOP;
   process.env.THYME_DESKTOP = 'shared';
   let job = 0, desktopJob = 0;
+  let finishSlides!: () => void;
+  const slidesReady = new Promise<void>(resolve => { finishSlides = resolve; });
   let resume!: () => void;
   const gate = new Promise<void>(resolve => { resume = resolve; });
   const provider = createServer(async (req, res) => {
@@ -36,7 +38,18 @@ test('duplex Pi: launch, interleave chat, child question, parent reply, hidden r
       send({}, 'tool_calls');
     };
     const answer = (text: string) => { send({ role:'assistant',content:text }); send({},'stop'); };
-    if (child) {
+    if (names.includes('render_deck')) {
+      assert.deepEqual(names, ['render_deck', 'message_parent']);
+      assert.match(system, /guizang-ppt-skill/);
+      if (last.role === 'tool') answer('完成');
+      else if (content.startsWith('做一份失败测试')) answer('假的成功');
+      else {
+        await slidesReady;
+        call('render_deck', {style:'swiss', slides:['春天','夏天','秋天'].map(title => ({
+          title, lead:'<script>alert(1)</script> $&', points:[], talk:['</script><script>bad()</script>'], transition:'继续',
+        }))});
+      }
+    } else if (child) {
       assert.deepEqual(names, names.includes('browser') ? ['browser','computer','message_parent'] : ['message_parent']);
       if (content === '云一' || content === '云二') assert.ok(names.includes('browser'));
       if (content === '云一') call('message_parent',{mode:'question',message:'云电脑等待'});
@@ -48,7 +61,9 @@ test('duplex Pi: launch, interleave chat, child question, parent reply, hidden r
       else if (content === '独立工作') call('message_parent',{mode:'question',message:'请指定颜色'});
       else if (content === '蓝色') answer('已选蓝色');
       else answer('子任务异常');
-    } else if (content === '开始') call('subagent',{kind:'general',task:'独立工作'});
+    } else if (content.includes('附件已生成')) answer('四季演示已完成');
+    else if (content.includes('没有生成演示文稿')) answer('未能生成');
+    else if (content === '开始') call('subagent',{kind:'general',task:'独立工作'});
     else if (content === '首个') call('subagent',{kind:'cloud_computer',task:'云一'});
     else if (content === '下个') call('subagent',{kind:'cloud_computer',task:'云二'});
     else if (content.startsWith('{') && content.includes('云电脑等待')) answer('等你确认');
@@ -136,7 +151,45 @@ test('duplex Pi: launch, interleave chat, child question, parent reply, hidden r
     await wait(()=>events.at(-1)?.type==='complete');
     assert.ok(trace.indexOf('child 云二')>trace.indexOf('child 确定'));
     assert.equal(trace.filter(t=>t.startsWith('root 后台任务回报') && t.includes('第二个完成')).length,1);
+    events.length = 0;
+    const request = JSON.stringify({type:'prompt',text:'做一份四季的 PPT',requestId:'seasons'});
+    ws.send(request);
+    await wait(()=>events.some(e=>e.text?.includes('后台制作')));
+    ws.send(request);
+    await wait(()=>events.some(e=>e.duplicate));
+    prompt('还能聊天吗');
+    await wait(()=>events.some(e=>e.text==='还在'));
+    const during = await connect(id);
+    assert.equal(during.background,1);
+    assert.equal(during.busy,false);
+    assert.ok(!events.some(e=>e.type==='complete'));
+    finishSlides();
+    await wait(()=>events.some(e=>e.text==='四季演示已完成') && events.at(-1)?.type==='complete');
+    const [receipt] = events.filter(e=>e.deck);
+    assert.equal(receipt.deck.name,'春天.html');
+    assert.equal(receipt.deck.pages,3);
+    const path = base+'/v1/sessions/'+id+'/decks/'+receipt.deck.id;
+    assert.equal((await fetch(path)).status,401);
+    const html = await (await fetch(path,{headers})).text();
+    assert.match(html,/data-family="swiss"/);
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt; $&'));
+    assert.ok(!html.includes('<script>bad()'));
+    assert.ok(!html.includes('https://cdn.jsdelivr.net/'));
+    const restored = await connect(id);
+    assert.deepEqual(restored.history.filter((r:any)=>r.deck),[{role:'assistant',turn:receipt.turn,text:'四季演示已完成',deck:receipt.deck}]);
+    assert.equal(restored.history.filter((r:any)=>r.turn==='seasons').length,2);
+    events.length = 0;
+    prompt('做一份失败测试的 PPT');
+    await wait(()=>events.some(e=>e.text==='未能生成') && events.at(-1)?.type==='complete');
+    assert.ok(!events.some(e=>e.deck));
+    ws.terminate();
+    // Evict the live session. Reopen the journal and retrieve the same artifact.
+    await fetch(base+'/v1/sessions/'+id, {method:'DELETE',headers});
+    const reopened = await connect(id);
+    assert.deepEqual(reopened.history.filter((r:any)=>r.deck), restored.history.filter((r:any)=>r.deck));
+    assert.equal(await (await fetch(path,{headers})).text(),html);
   } finally {
+    finishSlides();
     if (previous === undefined) delete process.env.THYME_DESKTOP; else process.env.THYME_DESKTOP = previous;
     resume();
     ws.terminate(); await runtime.dispose(); provider.closeAllConnections(); provider.close();

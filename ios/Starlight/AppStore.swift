@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import SwiftUI
 
 @MainActor final class AppStore: ObservableObject {
@@ -267,7 +268,26 @@ import SwiftUI
     static func contextText(_ text: String, attachments: [ContextAttachment]) -> String {
         ConversationSync.contextText(text, attachments: attachments)
     }
-    private func synchronize(_ reply: SessionReply) {
+    private func receiveDeck(_ deck: DeckRef, turn: String) async throws {
+        guard let id = remoteID, let chatID = activeID, deck.id.count == 64,
+              deck.id.allSatisfy({ $0.isHexDigit }) else { throw APIError.message("演示文稿标识无效") }
+        guard let row = messages.last(where: { $0.role == "assistant" && $0.turn == turn }) else { return }
+        if let saved = row.attachments?.first(where: { $0.kind == "presentation" }),
+           FileManager.default.fileExists(atPath: saved.url.path) { return }
+        let bytes = try await RuntimeAPI(config: config).data("/v1/sessions/\(id)/decks/\(deck.id)")
+        try Task.checkCancellation()
+        guard chatID == activeID, id == remoteID else { throw CancellationError() }
+        guard SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == deck.id else {
+            throw APIError.message("演示文稿校验失败，请重新连接")
+        }
+        let file = try AttachmentStorage.store(bytes, name: deck.name, kind: "presentation", text: deck.outline)
+        update { chat in
+            if let i = chat.messages.firstIndex(where: { $0.id == row.id }) {
+                chat.messages[i].attachments = [file]
+            }
+        }
+    }
+    private func synchronize(_ reply: SessionReply) async throws {
         cursor = reply.lastEventId; approvals = reply.approvals; backgroundJobs = reply.background ?? 0
         hadRunError = reply.error != nil
         if let message = reply.error { error = message }
@@ -275,6 +295,14 @@ import SwiftUI
             chat.remoteID = reply.id
             chat.messages = ConversationSync.merge(local: chat.messages, remote: reply.history)
             chat.status = reply.busy ? "执行中" : (backgroundJobs > 0 ? "后台执行中" : (reply.cancelled == true ? "已停止" : (reply.error == nil ? "已同步" : "失败")))
+        }
+        for item in reply.history {
+            guard let deck = item.deck, let turn = item.turn else { continue }
+            do { try await receiveDeck(deck, turn: turn) }
+            catch {
+                update { $0.status = "需要重连" }
+                throw error
+            }
         }
     }
     func checkConnection(_ candidate: AppConfig) async throws -> String {
@@ -332,7 +360,7 @@ import SwiftUI
                 let reply = try await api.connect(id: remoteID, history: messages)
                 try Task.checkCancellation()
                 guard activeID == localID else { return }
-                connected = true; synchronize(reply)
+                connected = true; try await synchronize(reply)
                 mainRunning = reply.busy
                 let socket = try api.live(id: reply.id, after: cursor)
                 defer { finishLive(socket) }
@@ -391,6 +419,7 @@ import SwiftUI
             guard socket === live else { return }
             let event = try JSONDecoder().decode(RuntimeEvent.self, from: data)
             if receive(event) { return }
+            if let deck = event.deck, let turn = event.turn { try await receiveDeck(deck, turn: turn) }
         }
     }
     private func restoreDraft(_ prompt: String, attachments items: [ContextAttachment]) {
@@ -405,6 +434,7 @@ import SwiftUI
         switch event.type {
         case "accepted", "rejected":
             if let id = event.requestId { unconfirmed.remove(id) }
+            busy = mainRunning || !unconfirmed.isEmpty
             if event.type == "rejected" {
                 error = event.message ?? "消息未送达"
                 if let id = event.requestId, let message = messages.first(where: { $0.turn == id }) {
@@ -451,7 +481,7 @@ import SwiftUI
             do {
                 let api = try await ensureAgent()
                 let reply = try await api.connect(id: id, history: messages)
-                connected = true; synchronize(reply)
+                connected = true; try await synchronize(reply)
                 if reply.busy || backgroundJobs > 0 {
                     let socket = try api.live(id: reply.id, after: cursor)
                     live = socket; busy = reply.busy; mainRunning = reply.busy

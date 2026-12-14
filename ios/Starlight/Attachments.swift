@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
   import PhotosUI
   import AVFoundation
   import UIKit
+  import WebKit
 #endif
 
 struct ContextAttachment: Codable, Identifiable {
@@ -17,7 +18,10 @@ struct ContextAttachment: Codable, Identifiable {
   var bytes: Int
   var url: URL { AttachmentStorage.directory.appendingPathComponent(file) }
   var imageData: Data? { kind == "image" ? try? Data(contentsOf: url) : nil }
-  var detail: String { kind == "image" ? "图片 · 可预览" : "\(text?.count ?? 0) 字 · 已读取内容" }
+  var detail: String {
+    if kind == "presentation" { return "HTML 演示 · 左右滑动翻页" }
+    return kind == "image" ? "图片 · 可预览" : "\(text?.count ?? 0) 字 · 已读取内容"
+  }
 }
 enum AttachmentStorage {
   static var directory: URL {
@@ -27,7 +31,7 @@ enum AttachmentStorage {
     -> ContextAttachment
   {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let file = UUID().uuidString + (kind == "image" ? ".jpg" : ".txt")
+    let file = UUID().uuidString + (kind == "image" ? ".jpg" : kind == "presentation" ? ".html" : ".txt")
     let url = directory.appendingPathComponent(file)
     try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
     return ContextAttachment(name: name, kind: kind, file: file, text: text, bytes: data.count)
@@ -107,6 +111,22 @@ struct MessagePhoto: View {
     return CGSize(width: source.width * scale, height: source.height * scale)
   }
 }
+#if os(iOS)
+  private struct PresentationView: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> WKWebView {
+      let config = WKWebViewConfiguration()
+      config.websiteDataStore = .nonPersistent()
+      let view = WKWebView(frame: .zero, configuration: config)
+      view.scrollView.isScrollEnabled = false
+      view.scrollView.contentInsetAdjustmentBehavior = .never
+      view.loadFileURL(url, allowingReadAccessTo: url)
+      return view
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+  }
+#endif
+
 struct AttachmentPreview: View {
   var attachment: ContextAttachment
   @Environment(\.dismiss) private var dismiss
@@ -115,10 +135,20 @@ struct AttachmentPreview: View {
       HStack {
         Text(attachment.name).font(.headline).lineLimit(1)
         Spacer()
+        if attachment.kind == "presentation" {
+          ShareLink(item: attachment.url) { Image(systemName: "square.and.arrow.up") }
+            .accessibilityLabel("分享演示文稿")
+        }
         Button("完成") { dismiss() }
       }.padding(20)
       if let data = attachment.imageData {
         ScrollView { ScreenshotImage(data: data).padding() }
+      } else if attachment.kind == "presentation" {
+        #if os(iOS)
+          PresentationView(url: attachment.url).id(attachment.id)
+        #else
+          Link("打开演示文稿", destination: attachment.url)
+        #endif
       } else {
         ScrollView {
           Text(attachment.text ?? "").font(.body).textSelection(.enabled).frame(

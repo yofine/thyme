@@ -11,6 +11,7 @@ WORKDIR /app
 COPY --from=build /app/package*.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY skills ./skills
 ENV HOST=0.0.0.0 PORT=8080 DATA_DIR=/data RUNTIME_LOCATION=cloud-sandbox
 RUN mkdir /data && chown node:node /data
 USER node

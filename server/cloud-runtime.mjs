@@ -20,7 +20,7 @@ if(!token || token.length<32)throw new Error('Set STARLIGHT_TOKEN (at least 32 c
 try {
  execFileSync(process.execPath,['node_modules/typescript/bin/tsc']);
  await mkdir('../.build',{recursive:true});
- execFileSync('tar',['-czf','../.build/starlight-runtime.tar.gz','package.json','package-lock.json','dist']);
+ execFileSync('tar',['-czf','../.build/starlight-runtime.tar.gz','package.json','package-lock.json','dist','skills']);
  sandbox=await Sandbox.create(process.env.RUNTIME_TEMPLATE ?? 'code-interpreter-v1',{
   ...connection,timeoutMs:mode==='start'?600_000:360_000,secure:true,network:{allowPublicTraffic:false},
   metadata:{app:'starlight',purpose:mode},envs:{STARLIGHT_TOKEN:token,PORT:'8080',HOST:'0.0.0.0',DATA_DIR:'/tmp/starlight-data',RUNTIME_LOCATION:'cloud-sandbox'},

@@ -60,6 +60,11 @@ export async function makeServer(token: string, dir: string) {
       if (!match || !s) throw new HttpError(404, '会话已过期，请重新连接'); s.lastUsed = Date.now();
       const action = match[2];
       if (!action && request.method === 'DELETE') { await s.close(); sessions.delete(s.id); return json(response, 200, { closed: true }); }
+      if (action?.startsWith('decks/') && request.method === 'GET') {
+        const data = await s.deck(action.slice('decks/'.length));
+        response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
+        return response.end(data);
+      }
       if (action === 'prompt' && request.method === 'POST') {
         const input = await body(request, 12_000_000); if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 24_000) throw new HttpError(400, '请输入 1–24000 字符的任务');
         if (s.desktop?.manualActive || occupied(s)) throw new HttpError(409, '请先结束手动电脑会话，再交给 Agent 执行');

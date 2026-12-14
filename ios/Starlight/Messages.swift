@@ -332,7 +332,7 @@
         }
         Group {
           if m.text.isEmpty {
-            if !store.busy { Text(store.current?.status ?? "已停止").font(.caption) }
+            if !store.busy && m.attachments?.isEmpty != false { Text(store.current?.status ?? "已停止").font(.caption) }
           } else if !mine {
             AssistantText(source: m.text, ink: stream.inks[m.id])
           } else {

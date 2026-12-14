@@ -31,6 +31,10 @@ enum ConversationSync {
                 for (offset, message) in remote.dropFirst(remoteIndex + 1).enumerated() {
                     var item = ChatMessage(role: message.role, text: message.text)
                     if let previous = local.dropFirst(localIndex + 1 + offset).first, previous.role == message.role {
+                        if previous.attachments?.contains(where: { $0.kind == "presentation" }) == true {
+                            item.attachments = previous.attachments
+                            item.text = previous.text
+                        }
                         item.id = previous.id; item.date = previous.date; item.turn = previous.turn
                     }
                     result.append(item)

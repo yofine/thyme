@@ -149,7 +149,14 @@ indirect enum JSONValue: Codable {
         }
     }
 }
+struct DeckRef: Decodable {
+    let id: String
+    let name: String
+    let pages: Int
+    let outline: String
+}
 struct RuntimeEvent: Decodable {
+    var deck: DeckRef?
     var id: Int?
     var requestId: String?
     var turn: String?
@@ -167,7 +174,7 @@ struct RuntimeEvent: Decodable {
     var cancelled: Bool?
 }
 struct SessionReply: Decodable {
-    struct History: Decodable { var role: String; var text: String; var turn: String? }
+    struct History: Decodable { var role: String; var text: String; var turn: String?; var deck: DeckRef? }
     var background: Int?
     var id: String
     var lastEventId: Int

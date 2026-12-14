@@ -160,6 +160,30 @@ final class Flows: XCTestCase {
     }
     XCTAssertTrue(thinking.waitForNonExistence(timeout: 10))
   }
+  func testMarkdownLayout() {
+    launch("markup")
+    let title = app.staticTexts["每日光照时长"].firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 3))
+    let note = app.staticTexts["备注"].firstMatch
+    XCTAssertTrue(note.isHittable)
+    XCTAssertGreaterThan(note.frame.minX, title.frame.maxX)
+    let spring = app.staticTexts["春季：注意通风"].firstMatch
+    let summer = app.staticTexts["夏季：避免暴晒"].firstMatch
+    XCTAssertTrue(spring.exists && summer.exists)
+    XCTAssertEqual(spring.frame.minX, summer.frame.minX, accuracy: 1)
+    XCTAssertLessThan(spring.frame.maxY, summer.frame.minY)
+    let wide = app.scrollViews["wideMarkdownTable"].firstMatch
+    XCTAssertTrue(wide.isHittable)
+    wide.swipeLeft()
+    XCTAssertTrue(app.staticTexts["周日"].firstMatch.isHittable)
+    let code = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'func water'")).firstMatch
+    let wrapped = code.frame.height
+    tap("关闭自动换行")
+    XCTAssertLessThan(code.frame.height, wrapped)
+    tap("开启自动换行")
+    XCTAssertEqual(code.frame.height, wrapped, accuracy: 1)
+    XCTAssertTrue(app.buttons["复制代码"].isHittable)
+  }
   func testReplyStream() {
     continueAfterFailure = false
     app.launchArguments = [

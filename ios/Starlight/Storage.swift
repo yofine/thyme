@@ -71,7 +71,7 @@ enum ChatStorage {
     static var fixture:String?{
         #if DEBUG && targetEnvironment(simulator)
         let args=ProcessInfo.processInfo.arguments
-        guard let i=args.firstIndex(of:"-thymeUI"), args.indices.contains(i+1),["chat","blank","garden","mature","desk","branch"].contains(args[i+1]) else{return nil}
+        guard let i=args.firstIndex(of:"-thymeUI"), args.indices.contains(i+1),["chat","blank","garden","mature","desk","branch","markup"].contains(args[i+1]) else{return nil}
         return args[i+1]
         #else
         return nil

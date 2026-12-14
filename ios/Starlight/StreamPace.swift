@@ -131,35 +131,46 @@ enum StreamingMarkdown {
     guard text.contains(where: { "*_`|~".contains($0) }) else { return text }
     var lines = text.components(separatedBy: "\n")
     let tail = lines.removeLast()
-    var fence: String?
-    var fenceLine = 0
-    for (i, line) in lines.enumerated() {
+    var fence: (marker: String, indent: String)?
+    for line in lines {
       let left = line.drop(while: { $0 == " " })
-      if let marker = fence {
-        if left.hasPrefix(marker) { fence = nil }
+      if let current = fence {
+        if left.hasPrefix(current.marker),
+          left.drop(while: { $0 == current.marker.first }).allSatisfy({ $0.isWhitespace })
+        { fence = nil }
       } else if left.hasPrefix("```") || left.hasPrefix("~~~") {
-        fence = String(left.prefix(3))
-        fenceLine = i
+        let marker = left.prefix(while: { $0 == left.first })
+        fence = (String(marker), String(line[..<left.startIndex]))
       }
     }
-    if let marker = fence {
-      if lines.count == fenceLine + 1 { return lines.dropLast().joined(separator: "\n") }
-      let part = marker.hasPrefix(tail) ? "" : tail
-      return (lines + [part + (part.isEmpty ? "" : "\n") + marker]).joined(separator: "\n")
-    }
     let trimmed = tail.trimmingCharacters(in: .whitespaces)
+    if let fence {
+      // Keep the opening fence's indentation inside lists. Show the first code line
+      // immediately, but never append an extra fence to a complete closing line.
+      if trimmed.hasPrefix(fence.marker), trimmed.allSatisfy({ $0 == fence.marker.first }) {
+        return text
+      }
+      let part = fence.marker.hasPrefix(trimmed) ? "" : tail + "\n"
+      return (lines + [part + fence.indent + fence.marker]).joined(separator: "\n")
+    }
     if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") || trimmed == "``" {
       return lines.joined(separator: "\n")
     }
-    if let header = lines.last, header.hasPrefix("|"), header.hasSuffix("|"),
-      header.filter({ $0 == "|" }).count >= 3,
-      lines.dropLast().last?.hasPrefix("|") != true,
+    // Keep a partial separator from turning a table back into a paragraph.
+    if let header = lines.last, header.contains("|"),
+      lines.dropLast().last?.contains("|") != true,
       trimmed.allSatisfy({ "|-: ".contains($0) })
     {
-      let columns = header.filter { $0 == "|" }.count - 1
-      return (lines + ["|" + String(repeating: "---|", count: columns)]).joined(separator: "\n")
+      let row = header.trimmingCharacters(in: .whitespaces)
+      let columns = row.filter { $0 == "|" }.count + 1
+        - (row.hasPrefix("|") ? 1 : 0) - (row.hasSuffix("|") ? 1 : 0)
+      if columns >= 2 && (row.hasPrefix("|") || trimmed.contains("-")) {
+        let indent = header.prefix(while: { $0 == " " })
+        return (lines + [String(indent) + "|" + String(repeating: "---|", count: columns)])
+          .joined(separator: "\n")
+      }
     }
-    if trimmed.hasPrefix("|") && lines.last?.hasPrefix("|") != true {
+    if trimmed.hasPrefix("|") && lines.last?.contains("|") != true {
       return lines.joined(separator: "\n")
     }
     var result = tail

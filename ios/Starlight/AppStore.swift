@@ -73,6 +73,32 @@ import SwiftUI
                     }
                     desktopFrame=DesktopFrame(data:bytes.base64EncodedString(),width:960,height:600,idleExpiresAt:Date().addingTimeInterval(60).timeIntervalSince1970*1000,expiresAt:0)
                     computerStatus="本地测试"
+                }else if mode=="markup"{
+                    update { chat in
+                        chat.messages = [ChatMessage(role: "assistant", text: """
+                        **生长计划**
+                        1. 选一个朝南的窗台，早上浇一点水，避免傍晚在叶片上积水。
+                           - 春季：注意通风
+                           - 夏季：避免暴晒
+                        2. 查看光照记录
+
+                        | 位置 | 每日光照时长 | 浇水频率 | 备注 |
+                        | :--- | ---: | :---: | --- |
+                        | 阳台 | 6 小时 | 每周两次 | 需要通风 |
+                        | 书房窗边 | 3 小时 | 每周一次 | 每周转动花盆，让每一枝都有阳光 |
+
+                        ```swift
+                        func water() {
+                            print("Hello thyme, remember to water the herbs every morning")
+                        }
+                        ```
+
+                        | 周一 | 周二 | 周三 | 周四 | 周五 | 周六 | 周日 |
+                        | --- | --- | --- | --- | --- | --- | --- |
+                        | 播种 | 透气 | 浇水 | 发芽 | 通风 | 追肥 | 修枝 |
+
+                        """)]
+                    }
                 }else if mode != "blank"{
                     let lines=["明天下午有空写点东西吗？","午饭后一直到六点都空着。","给你留两点到四点？","好呀，先留两小时","以后每周三下午都留给我写作吧","好，那周三就是写作日了。","帮我打开上次的提纲吧","打开啦，在云电脑上。"]
                     update {chat in

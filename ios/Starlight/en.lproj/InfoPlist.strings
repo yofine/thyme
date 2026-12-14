@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "thyme";
+"CFBundleName" = "thyme";
+"NSMicrophoneUsageDescription" = "Record your voice and send the finished recording to Alibaba Cloud Model Studio for transcription into an editable draft.";
+"NSCalendarsFullAccessUsageDescription" = "thyme reads your next seven days of calendar events after you approve each request.";
+"NSRemindersFullAccessUsageDescription" = "thyme creates reminders after you approve each request.";

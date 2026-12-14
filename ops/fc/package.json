@@ -1,0 +1,21 @@
+{
+  "name": "thyme-fc-ops",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node fc.mjs check",
+    "smoke": "node fc.mjs smoke",
+    "list": "node fc.mjs list",
+    "templates": "node fc.mjs templates",
+    "volumes": "node fc.mjs volumes",
+    "status": "node fc.mjs status",
+    "health": "node fc.mjs health",
+    "verify": "node fc.mjs verify",
+    "catalog": "node fc.mjs catalog"
+  },
+  "dependencies": {
+    "@alicloud/openapi-core": "1.0.10",
+    "@alicloud/sandbox20260820": "1.2.0",
+    "e2b": "2.51.0"
+  }
+}

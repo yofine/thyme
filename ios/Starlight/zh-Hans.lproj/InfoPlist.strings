@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "thyme";
+"CFBundleName" = "thyme";
+"NSCalendarsFullAccessUsageDescription" = "thyme在你逐次确认后读取未来七天的日历，为你安排任务。";
+"NSRemindersFullAccessUsageDescription" = "thyme在你逐次确认后，为你创建提醒事项。";

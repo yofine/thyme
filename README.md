@@ -1,25 +1,71 @@
 <h1 align="center">thyme</h1>
 <p align="center">一个在 iPhone 上与你一起生长的个人 AI 助手。</p>
 
+你在街角看到一张展览海报。展名很有意思，旁边印着一张老照片。你拍下来，发给 thyme。
+
+> 周六想去看这个展。帮我看看几点开门，要不要预约？
+
+从这张照片开始，你可以和 thyme 聊聊摄影，让它去官网查资料，也可以留下一句关于自己的新发现。日子久了，这些你亲手留下的话，会在手机里养大一株百里香。
+
 <p align="center">
-  <img src="ios/Starlight/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="80" alt="萌芽">
-  <img src="ios/Starlight/Assets.xcassets/Leaves.appiconset/AppIcon.png" width="80" alt="展叶">
-  <img src="ios/Starlight/Assets.xcassets/Branch.appiconset/AppIcon.png" width="80" alt="分枝">
-  <img src="ios/Starlight/Assets.xcassets/Bloom.appiconset/AppIcon.png" width="80" alt="繁茂">
+  <img src="docs/readme/thyme-spring.png" width="280" alt="thyme 春季记忆页，写作、音乐和运动三颗气泡围绕着一株百里香，下方是记忆、文件和图片">
+  <br>
+  <sub>春 · 晨露　　展叶期的 thyme</sub>
 </p>
 
-*thyme* 是百里香。它读起来和 *time* 一样，末尾还藏着一个 *me*。
+## 一段可以随时插话的对话
 
-## 像发消息一样，和 thyme 一起做事
+和 thyme 聊天就像发消息。你可以随手打几个字，走在路上说一段话，或把朋友发来的展览手册一起带进对话。想接着聊前面的一句话，引用它就好。
 
-发来一个想法、一张照片，或一份还没写完的稿子。你可以和 thyme 聊聊第一段怎么写，也可以把要查的资料交给它。
+thyme 去查开放时间的时候，你想起一件事。
 
-thyme 能在你的云电脑上浏览网页、操作桌面软件。它忙的时候，你可以继续聊，随时补一句要求。需要你拿主意时，它会回来问你。事情办完，结果也会回到同一段对话里。
+> 对了，帮我看看周六有没有中文导览。
+>
+> 我们下午两点以后才能到。
 
-## 用想留下的话，浇灌一株百里香
+这两句可以直接发出去。thyme 会把新条件带给正在查资料的助手。碰到同名的两个展馆，它也能回来问你要去哪一家，等你答复后再继续。
 
-「每周三下午，留给自己写作。」
+你们可以先聊点别的。等有了结果，消息会回到这里。
 
-有些话，你想多留一阵。把它变成一颗记忆气泡，轻轻一点，气泡就会融进枝叶里。你留下的记忆保存在 iPhone 上，随时可以翻看、修改或忘掉。
+## 一台你也能接手的云电脑
 
-百里香长得很慢。记忆一点点积累，它才舒展新叶，长出第一根侧枝。春夏秋冬改变着它周围的光。再回到主屏幕，你会发现，thyme 的图标也跟着长大了。
+你可以给 thyme 接入自己的模型和云电脑。问一句「街拍里的决定性瞬间是什么意思」，iPhone 直接连到模型就能回答。要核对官网上的参观信息，thyme 就会用到云电脑。
+
+比如查展览，thyme 可以在浏览器里找到参观须知，读一遍预约规则，把周六下午能赶上的场次列给你。打开网页、点击或填写内容前，它会向你请求确认。
+
+最后选哪一场，可以留给自己。等 thyme 查完，点开那朵云，你就能接手同一台电脑，放大看看展馆平面图，用触控板和键盘继续操作。
+
+这台电脑也能运行桌面软件。你可以请 thyme 帮忙操作，也可以把手机横过来，全屏使用。
+
+## 有些话，值得长成一片叶子
+
+看完展回来，你们又聊起那张海报。
+
+> 我好像一直都喜欢拍街上那些快要消失的老招牌。
+
+长按这条消息，它就能变成一颗浮在百里香旁的记忆气泡。点开气泡，你可以改几个字，想一想要不要留下它。选「浇灌 thyme」，气泡就会融进枝叶里。
+
+**哪些话成为记忆，由你决定。** 记忆保存在这台 iPhone 上。你可以回看当时的对话，修改自己的说法，也可以从记忆里删掉这句话。已经长出的叶子会留下来。
+
+植株下方还收着对话里的文件和图片。几个月后，想再找那张海报，或把展览手册放进一段新对话，都可以从这里开始。
+
+## 百里香有自己的季节
+
+<p align="center">
+  <img src="ios/Starlight/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="72" alt="萌芽">
+  <img src="ios/Starlight/Assets.xcassets/Leaves.appiconset/AppIcon.png" width="72" alt="展叶">
+  <img src="ios/Starlight/Assets.xcassets/Branch.appiconset/AppIcon.png" width="72" alt="分枝">
+  <img src="ios/Starlight/Assets.xcassets/Bloom.appiconset/AppIcon.png" width="72" alt="繁茂">
+  <br>
+  <sub>萌芽　　　展叶　　　分枝　　　繁茂</sub>
+</p>
+
+大多数时候，浇灌过的百里香看起来还和昨天一样。等记忆慢慢积累，它才舒展新叶，长出第一根侧枝。翻开生长记录，你能看到这些变化发生在哪一天。
+
+iPhone 主屏幕上的图标也跟着它一起长。等枝叶繁茂，四个阶段的图标就都解锁了。如果你还喜欢初见时那两片小叶子，随时可以换回来。
+
+春天的晨露、夏天的林荫、秋天的斜阳、冬天的薄霜，改变着植株周围的光。你可以让它跟着季节走，也可以把喜欢的季节多留一阵。
+
+---
+
+*thyme* 是百里香，读起来和 *time* 一样，末尾还藏着一个 *me*。

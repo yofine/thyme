@@ -2,6 +2,15 @@
   import SwiftUI
   struct CloudDesk: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.scenePhase) private var phase
+    private struct Watch: Equatable {
+      let visible, manual, preparing: Bool
+      let cloud: CloudSandboxConfig?
+    }
+    private var watch: Watch {
+      Watch(visible: phase == .active, manual: active,
+            preparing: !active && (store.computerWorking || store.preparingCloud), cloud: store.config.cloud)
+    }
     @State var keyboard = false
     @State var fullscreen = false
     @State var zoom = false
@@ -88,11 +97,8 @@
         $0.size.width
       } action: {
         availableWidth = $0
-      }.padding(.bottom, 10).task(id: active) {
-        while active && !Task.isCancelled {
-          do { try await Task.sleep(for: .seconds(4)) } catch { return }
-          await store.refreshComputer()
-        }
+      }.padding(.bottom, 10).task(id: watch) {
+        if watch.visible && !watch.preparing { await store.watchComputer() }
       }.onChange(of: active) { _, v in
         if !v {
           fullscreen = false
@@ -100,29 +106,54 @@
         }
       }
       .onChange(of: fullscreen) { _, v in store.immersive = v }
-      .onDisappear {
-        store.immersive = false
-        if active || store.computerWorking || store.computerStatus == "待断开" {
-          Task { await store.endComputer() }
-        }
+      .onDisappear { store.immersive = false }
+    }
+    private var status: String {
+      guard store.config.cloud != nil, !store.computerWorking, store.computerStatus != "待断开"
+      else { return store.computerStatus }
+      if store.preparingCloud { return store.deploymentStatus }
+      switch store.cloudState {
+      case .checking: return "正在连接云电脑…"
+      case .running: return "运行中"
+      case .paused: return "已休眠"
+      case .unavailable: return "暂时无法获取状态"
+      case .absent: return "未启动"
+      }
+    }
+    private var action: String {
+      if !store.config.hasDesktop { return "配置云电脑" }
+      if !store.config.hasModel { return "配置模型" }
+      switch store.cloudState {
+      case .running: return "接管云电脑"
+      case .paused: return "唤醒云电脑"
+      case .unavailable: return "重新连接"
+      default: return "启动云电脑"
       }
     }
     var idle: some View {
       VStack(spacing: 20) {
         Spacer()
-        Image(systemName: "cloud").font(.system(size: 52, weight: .light)).foregroundStyle(
-          Theme.accent)
-        Text(store.computerStatus).font(.title3.bold())
+        if store.cloudState == .running, let image = store.desktopPreview ?? store.screenshot {
+          ScreenshotImage(data: image).aspectRatio(1.6, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 17)).padding(.horizontal, 19)
+            .accessibilityLabel("云电脑预览")
+        } else {
+          Image(systemName: "cloud").font(.system(size: 52, weight: .light)).foregroundStyle(
+            Theme.accent)
+        }
+        Text(status).font(.title3.bold())
         if store.computerWorking {
           ProgressView()
           Button("取消启动") { Task { await store.endComputer() } }
+        } else if store.preparingCloud || (store.config.cloud != nil && store.cloudState == .checking) {
+          ProgressView()
         } else if store.computerStatus == "待断开" {
           Button("重试断开") { Task { await store.endComputer() } }
         } else {
           Button {
             store.startComputer()
           } label: {
-            Text(!store.config.hasDesktop ? "配置云电脑" : store.config.hasModel ? "启动云电脑" : "配置模型").primaryAction()
+            Text(action).primaryAction()
           }.frame(maxWidth: 205).disabled(store.activeWork)
         }
         Spacer()

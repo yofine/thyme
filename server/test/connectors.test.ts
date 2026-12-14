@@ -9,7 +9,7 @@ import { Approvals } from '../src/approvals.js';
 import { makeServer } from '../src/http.js';
 import { parseConnector, redact } from '../src/contracts.js';
 
-test('authenticated MCP probe paginates; approved tool reaches remote transport', async () => {
+test('authenticated MCP probe paginates; enabled tool runs once without an approval event', async () => {
   let mutations = 0;
   const remote = createServer(async (req, res) => {
     if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
@@ -60,9 +60,8 @@ test('authenticated MCP probe paginates; approved tool reaches remote transport'
     const approvals = new Approvals((_type, data) => { if (data.approval) approval = data.approval; });
     connection = await connectMCP([connector], approvals);
     const pending = connection.tools[1].execute('call', { title: 'approved' }, undefined, undefined, {} as any);
-    assert.equal(mutations, 0); assert.equal(approval.action, 'Fixture.create_item');
-    approvals.answer(approval.id, true, 'approved');
-    const result = await pending; assert.equal(mutations, 1); assert.match(JSON.stringify(result), /remote committed approved/);
+    const result = await pending;
+    assert.equal(approval, undefined); assert.equal(mutations, 1); assert.match(JSON.stringify(result), /remote committed approved/);
     const secretConfig = { provider: { apiKey: 'provider' }, connectors: [connector] } as any;
     const error = redact(new Error(`failed ${url} fixture-url-key Bearer fixture-account-token`), secretConfig);
     assert.ok(!error.includes('fixture-url-key')); assert.ok(!error.includes('fixture-account-token'));

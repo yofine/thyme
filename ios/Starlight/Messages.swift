@@ -53,7 +53,7 @@
     @EnvironmentObject var garden: Garden
     @FocusState private var focus: Bool
     @State private var follow = true
-    @State private var stream = ReplyStream()
+    let stream: ReplyStream
     @State private var reading = false
     @State private var provisional = ChatMessage(role: "user", text: "")
     @State private var forwarding: ChatMessage?
@@ -112,12 +112,11 @@
         if prompt != nil { provisional = ChatMessage(role: "user", text: "") }
         stream.read(store, reduced: reduced)
       }
-      .onChange(of: store.approvals.count) { _, _ in stream.read(store, reduced: reduced) }
       .onChange(of: reduced) { _, _ in stream.read(store, reduced: reduced) }
     }
     var body: some View {
       conversation
-        .onDisappear { stream.reset(); voice.cancel() }
+        .onDisappear { stream.pause(); voice.cancel() }
         .onChange(of: scene) { _, phase in if phase == .background { voice.cancel() } }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
           voice.cancel()
@@ -268,7 +267,6 @@
                       insertion: .opacity.combined(with: .scale(scale: 0.9, anchor: .leading)),
                       removal: .identity))
             }
-            ForEach(store.approvals) { ApprovalCard(approval: $0).padding(.top, 10) }
             if store.canReconnect, store.error == nil {
               Button("重新连接") { store.reconnect() }.padding()
             } else if !store.busy, ["失败", "已停止"].contains(store.current?.status ?? "") {

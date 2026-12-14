@@ -249,8 +249,6 @@ struct MessageView: View {
     }
 }
 
-#endif
-import SwiftUI
 struct ApprovalCard: View {
     @EnvironmentObject private var store: AppStore
     var approval: PendingApproval
@@ -270,3 +268,4 @@ struct ApprovalCard: View {
         }
     }
 }
+#endif

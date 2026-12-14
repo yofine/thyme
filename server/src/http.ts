@@ -1,3 +1,4 @@
+import { SharedDesktop } from './shared-desktop.js';
 import { duplex } from './duplex.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -31,6 +32,12 @@ export async function makeServer(token: string, dir: string) {
       const url = new URL(request.url ?? '/', 'http://localhost');
       if (url.pathname === '/v1/health' && request.method === 'GET') return json(response, 200, { name: 'thyme Runtime', version: '0.1.0', agent: 'Pi Durable', deployment: process.env.RUNTIME_LOCATION ?? 'local-debug' });
       if (!authorized(request.headers.authorization)) throw new HttpError(401, 'Runtime Token 无效');
+      // Read the existing display without creating a Pi session or taking the input lock.
+      if (url.pathname === '/v1/desktop/preview' && request.method === 'GET' && process.env.THYME_DESKTOP === 'shared') {
+        const image = await new SharedDesktop().screenshot();
+        response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+        return response.end(image);
+      }
       if (url.pathname === '/v1/connection' && request.method === 'GET') return json(response, 200, { profile: '1', deployment: process.env.RUNTIME_LOCATION ?? 'local-debug' });
       if (url.pathname === '/v1/profile' && request.method === 'PUT') {
         const profileID = await saveProfile(dir, await body(request));

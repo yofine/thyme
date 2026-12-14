@@ -116,9 +116,14 @@ test('Pi Durable talks through BYOK, executes an approved phone tool, streams ev
     }
   } finally { await runtime.dispose(); provider.closeAllConnections(); await new Promise<void>(resolve=>provider.close(()=>resolve())); await rm(dir,{recursive:true,force:true}); }
 });
-test('approval rejection and cancellation never execute a tool; config rejects insecure remote endpoints', async () => {
+test('sandbox tools run directly while device requests support rejection and cancellation; config rejects insecure remote endpoints', async () => {
   const approvals = new Approvals(()=>{});
-  const waiting = approvals.request('computer.click',{x:1,y:2},false);
+  for (const action of ['computer.click', 'browser.open']) {
+    await approvals.request(action, {}, false);
+    assert.deepEqual(approvals.list(), []);
+    await assert.rejects(approvals.request(action, {}, false, AbortSignal.abort()), /停止/);
+  }
+  const waiting = approvals.request('phone_reminder',{},true);
   const item=approvals.list()[0];assert.equal(approvals.answer(item.id,false),true);
   await assert.rejects(waiting,/拒绝/);assert.equal(approvals.answer(item.id,true),false);
   const abort=new AbortController(); const pending=approvals.request('phone_reminder',{},true,abort.signal);abort.abort();

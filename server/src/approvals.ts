@@ -5,6 +5,8 @@ export class Approvals {
   constructor(private emit: (type: string, data: Record<string, unknown>) => void) {}
   request(action: string, args: Record<string, unknown>, device: boolean, signal?: AbortSignal): Promise<unknown> {
     if (signal?.aborted) return Promise.reject(new Error('任务已停止'));
+    // Enabled sandbox tools run unattended. Device calls still need an iPhone result.
+    if (!device) return Promise.resolve();
     const approval: Approval = { id: randomUUID(), action, args, device };
     return new Promise((resolve, reject) => {
       const abort = () => finish(false, '任务已停止');

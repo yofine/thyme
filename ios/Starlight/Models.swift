@@ -200,7 +200,7 @@ enum PhoneCapability: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { switch self { case .calendar: return "日历"; case .reminders: return "提醒事项"; case .browser: return "浏览器"; case .shortcuts: return "快捷指令" } }
     var icon: String { switch self { case .calendar: return "calendar"; case .reminders: return "checklist"; case .browser: return "globe"; case .shortcuts: return "square.stack.3d.up" } }
-    var detail: String { switch self { case .calendar: return "读取未来七天的日程"; case .reminders: return "确认后创建一条提醒"; case .browser: return "在手机上打开 HTTPS 网页"; case .shortcuts: return "运行你已安装的快捷指令，调用其支持的 App 操作" } }
+    var detail: String { switch self { case .calendar: return "读取未来七天的日程"; case .reminders: return "创建一条提醒"; case .browser: return "在手机上打开 HTTPS 网页"; case .shortcuts: return "运行你已安装的快捷指令，调用其支持的 App 操作" } }
 }
 
 enum MCPPreset: String, CaseIterable, Identifiable {

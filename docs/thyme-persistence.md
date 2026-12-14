@@ -35,11 +35,11 @@
 | 模块 | 显示的数据 | 用户动作和落盘边界 |
 | --- | --- | --- |
 | 模型与云电脑 | `store.config.agent.provider`、`store.config.cloud`、`store.config.hasDesktop` | 页面用本地草稿，保存时基于现有配置复制修改，调用 `try store.save(next)`。保留连接器和手机工具字段。失败留在编辑页。显示“已保存到本机”，连接成功后才能显示“已连接”。 |
-| 对话和历史 | `store.conversations / current / messages / busy / pendingPrompt / approvals / error` | `send()`、`select(_:)`、`newConversation()`、`deleteMessage(_:)`、`deleteConversation(_:)`、`stop()`、`reconnect()`、`answer(_:allowed:)`。断线选重连，不自动重发或代替用户批准。 |
+| 对话和历史 | `store.conversations / current / messages / busy / pendingPrompt / error` | `send()`、`select(_:)`、`newConversation()`、`deleteMessage(_:)`、`deleteConversation(_:)`、`stop()`、`reconnect()`。重连不重复发送用户输入。已启用的工具直接执行，手机端仍检查能力开关与系统权限。 |
 | 附件与资源 | `store.attachments`、`message.attachments`、`garden.files(store)` | 添加、移除、复用分别用 `addAttachment(_:)`、`removeAttachment(_:)`、`reuse(_:)`。独立导入使用 AttachmentStorage 和 Garden.change。文件存本地，明确选入上下文才提供给 Agent。 |
 | 记忆与植株 | `garden.pending`、`garden.book.entries`、`garden.stage`、`garden.problem` | 消息生成候选用 `garden.suggest(message, source: store.current)`，编辑用 `garden.update(item)`，吸收用 `garden.update(item, water: true)`，遗忘用 `garden.forget(id)`。以落盘成功后的 book 做动画和成长判断，禁止按点击次数或消息数重复计分。 |
 | 外观与图标 | `@AppStorage("season")`、`garden.stage`、`garden.book.chosen` | 季节保留在本机。成长和解锁归 Garden 管理，调用 `garden.syncIcon()`。 |
-| 云电脑 | `store.desktopFrame / computerStatus / computerWorking / computerError` | 用户显式 `startComputer()` 后才刷新，操作用 `computerAction`，离开时 `await store.endComputer()`。不能持久化截图轮询、租约或“在线”标志到 UI 偏好。 |
+| 云电脑 | `store.cloudState / desktopPreview / desktopFrame / computerStatus / computerWorking / computerError` | 进入页面由 `watchComputer()` 读取 FC 状态和已运行桌面的预览，不唤醒或续期。手动接管调用 `startComputer()`，操作用 `computerAction`。切换标签保留手动控制，显式结束或云端对话需要桌面时交还控制。不能持久化截图轮询、租约或“在线”标志到 UI 偏好。 |
 | 连接器 | `ServiceAccess.authorized()` 返回的真实授权集合 | 只调 `authorize(_:)` 和 `disconnect(_:)` 后刷新。当前 ServiceAccess 是 UI 接口，具体 OAuth 提供方尚未接通，未接入时展示不可用。禁止用本地布尔值伪造授权，禁止让用户填平台密钥。 |
 
 ### 标识与隐私
@@ -51,10 +51,10 @@
 
 ## Harness 侧契约
 
-1. 保存配置仅写本机钥匙串。首次需要云端的对话、用户主动连接或打开云电脑时由 CloudRuntime 准备沙箱。默认新配置选美西 us-west-1，已有配置沿用原地域和域名。固定模板 desktop-knxe。Pi 和手动云电脑共用一个 FC 实例及同一显示器，退出手动控制后按共享租约休眠。用户手动创建的沙箱不归 App 自动释放逻辑管理。
+1. 保存配置仅写本机钥匙串。首次需要云端的对话、用户主动连接或点击启动云电脑时由 CloudRuntime 准备沙箱。默认新配置选美西 us-west-1，已有配置沿用原地域和域名。固定模板 desktop-knxe。Pi 和手动云电脑共用一个 FC 实例及同一显示器，退出手动控制后按共享租约休眠。用户手动创建的沙箱不归 App 自动释放逻辑管理。
 2. 新建和复用沙箱都先鉴权并 PUT /v1/profile。v1 只允许版本、模型名与 API 类型、服务商名称、图片开关、手机能力列表、桌面模板和连接器名称。返回 profileID 为内容 SHA-256，存于 DATA_DIR/profiles/。同内容重复同步不会覆盖有效文件。文件丢失则下次同步重建。
 3. POST /v1/sessions 传 profileID、临时 credentials、本次 conversation 的 remoteID 和历史窗口。模型密钥、服务地址、MCP URL/token 由运行时在内存组装。FC API Key 仅用于手机直连 FC，沙箱中的 Pi 直接控制本实例的桌面。会话期间模型输入、工具结果、附件内容可能进入 Pi 日志数据库，不能将聊天正文当作密钥存储。
-4. 同一沙箱的进程重新打开时，以 DATA_DIR/<remoteID>/pi.sqlite 为执行记录。对同一会话、同一 requestId 去重。流游标仅在当前进程有效，重连先读取快照。审批中断后不得在 UI 自动重放。关闭会话会释放内存资源，历史库随沙箱释放销毁。
+4. 同一沙箱的进程重新打开时，以 DATA_DIR/<remoteID>/pi.sqlite 为执行记录。对同一会话、同一 requestId 去重。流游标仅在当前进程有效，重连先读取快照。iPhone 根据快照处理仍在等待的设备请求。最近 64 个设备请求 ID 留在本机以防重复执行。关闭会话会释放内存资源，历史库随沙箱释放销毁。
 5. **沙箱销毁后**，手机重新部署、同步最新配置、从本地历史重建最近上下文（最多 500 条、48,000 UTF-8 字节、4 张图），不自动恢复待审批动作、执行进度或桌面状态。跨设备恢复、卸载恢复、手机离线继续长期执行均不承诺。需要跨实例完整执行恢复时再评估 FC 持久卷和一致性快照。
 
 关联代码为 ios/Starlight 下的 AppStore.swift、Garden.swift、Storage.swift、RuntimeAPI.swift、CloudRuntime.swift，以及 server/src 下的 profile.ts、http.ts 和 runtime.ts。
@@ -65,7 +65,7 @@
 
 - 设置页从 `store.config` 创建编辑副本，保留未修改的字段。模型写入 `next.agent.provider`，字段是 `name / api / model / vision / baseUrl / apiKey`。保存只调用 `try store.save(next)`，运行中的任务或桌面应先结束。
 - `AppStore.ensureAgent()` → `CloudRuntime.prepare` → `RuntimeAPI.synchronized()`。App 在 PUT 中发非敏感字段，每次建立会话时在 POST 中补齐敏感字段。运行时读取并校验对应版本的配置，组合后通过 `parseConfig` 做完整验证。服务端的 `modelsFor` 选择 Pi 的 OpenAI Completions、Responses 或 Anthropic 接口，密钥只交给该模型的鉴权逻辑。模型和工具信息不拼进用户消息。
-- 通用 MCP 使用 `next.agent.connectors: [MCPConfig]`。其中 `name` 对应 profile 的 connectorNames，`url` 与 `token` 随会话传输。两组数组从同一份配置按相同顺序生成，UI 不拆分、不独立排序。接收端按顺序配对，长度不符拒绝。Runtime 通过 Streamable HTTP 初始化连接，使用 Bearer Token，分页获取 tools/list，注册为 Pi 工具。调用前须用户确认。当前任一 MCP 初始化失败会阻止会话建立。
+- 通用 MCP 使用 `next.agent.connectors: [MCPConfig]`。其中 `name` 对应 profile 的 connectorNames，`url` 与 `token` 随会话传输。两组数组从同一份配置按相同顺序生成，UI 不拆分、不独立排序。接收端按顺序配对，长度不符拒绝。Runtime 通过 Streamable HTTP 初始化连接，使用 Bearer Token，分页获取 tools/list，注册为 Pi 工具。连接后可直接执行读写操作，无需逐次确认。当前任一 MCP 初始化失败会阻止会话建立。
 - 设置变更后清空旧 remoteID，下一次连接重新组装配置。旧会话的关闭请求是尽力执行。离线断开时，不能假设云端已立刻撤销授权，钥匙串删除、关闭会话与第三方撤销是三个动作。
 
 ### 新授权页对接约定，待各服务适配器实现

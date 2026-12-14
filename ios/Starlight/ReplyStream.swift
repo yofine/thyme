@@ -11,13 +11,21 @@
     @ObservationIgnored private var conversation: UUID?
     @ObservationIgnored private var waitStart: Double?
     @ObservationIgnored private var reduce = false
+    @ObservationIgnored private var paused = false
 
-    func reset() {
+    // Tab switches suspend drawing, but the pending turn retains its original start time.
+    func pause() {
       link?.invalidate()
       link = nil
-      conversation = nil
-      known.removeAll()
+      paused = true
+      // On return, render text that arrived offscreen at its current length.
       inks.removeAll()
+      known.removeAll()
+    }
+
+    func reset() {
+      pause()
+      conversation = nil
       waiting = false
       waitStart = nil
     }
@@ -30,13 +38,19 @@
         reset()
         conversation = store.activeID
       }
+      let resume = paused
+      paused = false
       reduce = reduced
       let open = store.canStop
       let interrupted = ["已停止", "失败", "需要重连"].contains(store.current?.status ?? "")
       let wasWaiting = waiting
       let pending = store.pendingPrompt != nil || (store.busy && messages.last?.role == "user")
-      if pending && store.approvals.isEmpty && (!interrupted || store.pendingPrompt != nil) {
-        if waitStart == nil { waitStart = now }
+      if pending && (!interrupted || store.pendingPrompt != nil) {
+        if let waitStart {
+          if !waiting && now - waitStart >= 0.30 { waiting = true }
+        } else {
+          waitStart = now
+        }
       } else {
         waitStart = nil
         if waiting { waiting = false }
@@ -44,7 +58,7 @@
       var latest: [UUID: String] = [:]
       for m in messages where m.role == "assistant" {
         latest[m.id] = m.text
-        guard !initial, !interrupted, !m.text.isEmpty, known[m.id] != m.text,
+        guard !initial, !resume, !interrupted, !m.text.isEmpty, known[m.id] != m.text,
           open || waitStart != nil || inks[m.id] != nil
             || (known[m.id] == nil && messages.last?.id == m.id)
         else { continue }
@@ -180,7 +194,8 @@
       let question = "春天适合怎么养百里香？"
       busy = true
       pendingPrompt = question
-      try await Task.sleep(for: .seconds(1.8))
+      let hold = ProcessInfo.processInfo.arguments.contains("-holdReply")
+      try await Task.sleep(for: .seconds(hold ? 9 : 1.8))
       pendingPrompt = nil
       conversations[index].status = "执行中"
       conversations[index].messages.append(ChatMessage(role: "user", text: question))

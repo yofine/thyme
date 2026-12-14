@@ -44,6 +44,32 @@ struct CloudLease: Codable {
         guard (200..<300).contains(status) || status == 404 else { throw APIError.message("沙箱服务返回 \(status)，请检查凭证、地域和模板") }
         return (data, status)
     }
+    enum DesktopState: Equatable {
+        case checking, absent, paused, running, unavailable
+    }
+
+    // Observation must never call prepare(), which can create, resume or renew a lease.
+    func inspectDesktop(_ config: AppConfig) async throws -> (DesktopState, RuntimeAPI?) {
+        try load()
+        guard let cloud = config.cloud, let value = lease, value.cloud == cloud,
+              value.ready, value.sharedDesktop == true else { return (.absent, nil) }
+        let (data, status) = try await control(cloud, "/sandboxes/\(value.id)")
+        try Task.checkCancellation()
+        guard lease?.id == value.id else { throw CancellationError() }
+        if status == 404 { return (.absent, nil) }
+        struct Info: Decodable { let state: String }
+        switch try JSONDecoder().decode(Info.self, from: data).state {
+        case "paused": return (.paused, nil)
+        case "running":
+            var connected = config
+            connected.runtimeURL = value.address(8080)
+            connected.runtimeToken = value.runtimeToken
+            connected.gatewayToken = value.trafficToken
+            return (.running, RuntimeAPI(config: connected))
+        default: return (.unavailable, nil)
+        }
+    }
+
     func readyForChat(_ cloud: CloudSandboxConfig?) -> Bool {
         guard let lease, lease.cloud == cloud, lease.ready, lease.sharedDesktop == true else { return false }
         return lease.expiresAt > Date().addingTimeInterval(15)

@@ -144,6 +144,22 @@ final class Flows: XCTestCase {
     snap("jumped")
     XCTAssertFalse(latest.exists)
   }
+  func testThinkingSurvivesTabs() {
+    continueAfterFailure = false
+    app.launchArguments = [
+      "-AppleLanguages", "(zh-Hans)", "-thymeUI", "blank", "-resetThymeUI",
+      "-replayStream", "-holdReply",
+    ]
+    app.launch()
+    let thinking = app.descendants(matching: .any)["思考中"].firstMatch
+    XCTAssertTrue(thinking.waitForExistence(timeout: 6))
+    for tab in ["tab2", "tab1"] {
+      tap(tab)
+      tap("tab0")
+      XCTAssertTrue(thinking.exists)
+    }
+    XCTAssertTrue(thinking.waitForNonExistence(timeout: 10))
+  }
   func testReplyStream() {
     continueAfterFailure = false
     app.launchArguments = [
@@ -195,6 +211,10 @@ final class Flows: XCTestCase {
   func testDesktopLayout() {
     launch("desk")
     tap("tab2")
+    XCTAssertTrue(app.buttons["结束"].exists)
+    tap("tab0")
+    tap("tab2")
+    XCTAssertTrue(app.buttons["结束"].exists)
     XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '秒后'")).firstMatch.exists)
     snap("desktop")
     tap("缩放")

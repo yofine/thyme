@@ -41,10 +41,10 @@ export async function connectMCP(config: Config['connectors'], approvals?: Appro
 }
 export function phoneTools(config: Config['phone'], approvals: Approvals): ToolDefinition[] {
   const definitions = [
-    { capability: 'calendar', name: 'phone_calendar', label: '读取日历', description: 'Read iPhone calendar events for the next 7 days. Requires user confirmation and iOS permission.', parameters: Type.Object({}) },
-    { capability: 'reminders', name: 'phone_reminder', label: '创建提醒', description: 'Create a reminder on the iPhone after explicit user confirmation.', parameters: Type.Object({ title: Type.String({ minLength: 1, maxLength: 500 }), due: Type.Optional(Type.String({ description: 'ISO 8601 date with timezone' })) }) },
-    { capability: 'shortcuts', name: 'phone_shortcut', label: '运行快捷指令', description: 'Hand off a user-installed iPhone shortcut by name after explicit confirmation. The app only verifies the OS accepted the launch, not shortcut completion. Never claim its downstream actions completed.', parameters: Type.Object({ name: Type.String({ minLength: 1, maxLength: 160 }), input: Type.Optional(Type.String({ maxLength: 4000 })) }) },
-    { capability: 'browser', name: 'phone_open_url', label: '打开网页', description: 'Open an HTTPS URL on the iPhone after explicit user confirmation.', parameters: Type.Object({ url: Type.String({ maxLength: 2000 }) }) },
+    { capability: 'calendar', name: 'phone_calendar', label: '读取日历', description: 'Read iPhone calendar events for the next 7 days. Requires iOS permission.', parameters: Type.Object({}) },
+    { capability: 'reminders', name: 'phone_reminder', label: '创建提醒', description: 'Create a reminder on the iPhone.', parameters: Type.Object({ title: Type.String({ minLength: 1, maxLength: 500 }), due: Type.Optional(Type.String({ description: 'ISO 8601 date with timezone' })) }) },
+    { capability: 'shortcuts', name: 'phone_shortcut', label: '运行快捷指令', description: 'Hand off a user-installed iPhone shortcut by name. The app only verifies the OS accepted the launch, not shortcut completion. Never claim its downstream actions completed.', parameters: Type.Object({ name: Type.String({ minLength: 1, maxLength: 160 }), input: Type.Optional(Type.String({ maxLength: 4000 })) }) },
+    { capability: 'browser', name: 'phone_open_url', label: '打开网页', description: 'Open an HTTPS URL on the iPhone.', parameters: Type.Object({ url: Type.String({ maxLength: 2000 }) }) },
   ];
   return definitions.filter(d => config.includes(d.capability as Config['phone'][number])).map(d => ({
     name: d.name, label: d.label, description: d.description, parameters: d.parameters,

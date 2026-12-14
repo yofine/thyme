@@ -13,7 +13,7 @@ import SwiftUI
     private var unconfirmed: Set<String> = []
     private var mainRunning = false
     var activeWork: Bool { busy || live != nil || backgroundJobs > 0 }
-    var canSend: Bool { !busy || live != nil }
+    var canSend: Bool { !computerWorking && (!busy || live != nil) }
     var canStop: Bool { busy || backgroundJobs > 0 }
     @Published var connected = false
     @Published var error: String?
@@ -34,6 +34,9 @@ import SwiftUI
     @Published var answeringApproval = false
     @Published var pendingPrompt: String?
     @Published var desktopFrame: DesktopFrame?
+    @Published private(set) var cloudState: CloudRuntime.DesktopState = .checking
+    @Published private(set) var desktopPreview: Data?
+    @Published private(set) var preparingCloud = false
     @Published var computerWorking = false
     @Published var computerError: String?
     @Published var computerStatus = "未启动"
@@ -152,6 +155,9 @@ import SwiftUI
         }
         let api = RuntimeAPI(config: config), old = remoteID
         if let old { Task { try? await api.close(id: old) } }
+        if config.cloud != next.cloud {
+            cloudState = .checking; desktopPreview = nil; computerStatus = "未启动"; computerError = nil
+        }
         config = next; connected = false; activities = []; approvals = []; screenshot = nil
         // A changed model/connector set must create a fresh Pi session, not race an async close.
         for index in conversations.indices { conversations[index].remoteID = nil }
@@ -206,8 +212,11 @@ import SwiftUI
         if ChatStorage.fixture != nil {throw APIError.message("本地界面测试已禁用联网")}
         guard config.hasModel else { throw APIError.message("请先配置百炼模型密钥。") }
         guard config.hasRuntime else { throw APIError.message("这项操作需要云沙箱，请先在设置中配置。") }
+        preparingCloud = config.cloud != nil
+        defer { preparingCloud = false }
         let api = try await cloudRuntime.prepare(config) { self.deploymentStatus = $0 }
         config = api.config
+        if config.cloud != nil { cloudState = .running }
         return api
     }
     func deployAgent() {
@@ -225,6 +234,7 @@ import SwiftUI
         defer { busy = false }
         do {
             try await cloudRuntime.release()
+            cloudState = .absent; desktopPreview = nil; computerStatus = "未启动"
             connected = false; deploymentStatus = "已释放"
         } catch { self.error = "释放失败：\(error.localizedDescription)" }
     }
@@ -288,7 +298,10 @@ import SwiftUI
         }
     }
     private func synchronize(_ reply: SessionReply) async throws {
-        cursor = reply.lastEventId; approvals = reply.approvals; backgroundJobs = reply.background ?? 0
+        cursor = reply.lastEventId; backgroundJobs = reply.background ?? 0
+        #if os(macOS)
+        approvals = reply.approvals
+        #endif
         hadRunError = reply.error != nil
         if let message = reply.error { error = message }
         update { chat in
@@ -296,6 +309,9 @@ import SwiftUI
             chat.messages = ConversationSync.merge(local: chat.messages, remote: reply.history)
             chat.status = reply.busy ? "执行中" : (backgroundJobs > 0 ? "后台执行中" : (reply.cancelled == true ? "已停止" : (reply.error == nil ? "已同步" : "失败")))
         }
+        #if os(iOS)
+        for request in reply.approvals { try await handleTool(request, session: reply.id) }
+        #endif
         for item in reply.history {
             guard let deck = item.deck, let turn = item.turn else { continue }
             do { try await receiveDeck(deck, turn: turn) }
@@ -312,8 +328,7 @@ import SwiftUI
         return "连接成功 · \(connection.deployment == "cloud-sandbox" ? "云端沙箱" : "本地调试")"
     }
     func send(_ text: String? = nil) {
-        guard canSend, !computerWorking else { return }
-        guard desktopFrame == nil else { error = "请先结束手动云电脑会话，再发送消息。"; return }
+        guard canSend else { return }
         guard config.hasModel else { navigate(.modelSettings); return }
         var prompt = (text ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty || !attachments.isEmpty else { return }
@@ -355,7 +370,7 @@ import SwiftUI
                     navigate(.desktopSettings)
                     throw APIError.message("这项操作需要云电脑，请先配置沙箱密钥。")
                 }
-                let api = try await ensureAgent()
+                let api = try await conversationAgent()
                 try Task.checkCancellation()
                 let reply = try await api.connect(id: remoteID, history: messages)
                 try Task.checkCancellation()
@@ -418,6 +433,16 @@ import SwiftUI
             }
             guard socket === live else { return }
             let event = try JSONDecoder().decode(RuntimeEvent.self, from: data)
+            if let id = event.id {
+                guard id > cursor else { continue }
+                cursor = id
+            }
+            #if os(iOS)
+            if event.type == "approval", let request = event.approval, let id = remoteID {
+                try await handleTool(request, session: id)
+                continue
+            }
+            #endif
             if receive(event) { return }
             if let deck = event.deck, let turn = event.turn { try await receiveDeck(deck, turn: turn) }
         }
@@ -427,10 +452,6 @@ import SwiftUI
         attachments = items
     }
     private func receive(_ event: RuntimeEvent) -> Bool {
-        if let id = event.id {
-            guard id > cursor else { return false }
-            cursor = id
-        }
         switch event.type {
         case "accepted", "rejected":
             if let id = event.requestId { unconfirmed.remove(id) }
@@ -463,8 +484,10 @@ import SwiftUI
                 if let index = activities.firstIndex(where: { $0.id == id }) { activities[index].status = event.status ?? "running" }
                 else { activities.append(ToolActivity(id: id, name: event.name ?? "工具", status: event.status ?? "running")) }
             }
+        #if os(macOS)
         case "approval": if let a = event.approval, !approvals.contains(where: { $0.id == a.id }) { approvals.append(a) }
         case "approval_resolved": approvals.removeAll { $0.id == event.approvalId }
+        #endif
         case "screenshot": screenshot = event.data.flatMap { Data(base64Encoded: $0) }
         case "error": error = event.message ?? "执行失败"; hadRunError = true
         case "complete":
@@ -474,12 +497,21 @@ import SwiftUI
         }
         return false
     }
+    // Keep manual input across tabs until Pi actually needs the shared desktop.
+    private func conversationAgent() async throws -> RuntimeAPI {
+        if computerSession != nil {
+            await endComputer()
+            try Task.checkCancellation()
+            guard computerSession == nil else { throw APIError.message("请先断开手动控制再重试") }
+        }
+        return try await ensureAgent()
+    }
     func reconnect() {
-        guard !activeWork, let id = remoteID else { return }; busy = true; error = nil
+        guard !activeWork, !computerWorking, let id = remoteID else { return }; busy = true; error = nil
         task = Task {
             defer { busy = false }
             do {
-                let api = try await ensureAgent()
+                let api = try await conversationAgent()
                 let reply = try await api.connect(id: id, history: messages)
                 connected = true; try await synchronize(reply)
                 if reply.busy || backgroundJobs > 0 {
@@ -506,6 +538,40 @@ import SwiftUI
             catch { self.error = error.localizedDescription }
         }
     }
+    #if os(iOS)
+    // Older sandboxes also send approval events for desktop and connector tools.
+    private func handleTool(_ request: PendingApproval, session: String) async throws {
+        try Task.checkCancellation()
+        guard session == remoteID, UUID(uuidString: request.id) != nil else { return }
+        let api = RuntimeAPI(config: config)
+        let result: String
+        do {
+            if request.device {
+                let capabilities = ["phone_calendar": "calendar", "phone_reminder": "reminders",
+                                    "phone_open_url": "browser", "phone_shortcut": "shortcuts"]
+                guard let capability = capabilities[request.action], config.agent.phone.contains(capability) else {
+                    throw APIError.message("尚未启用该手机能力")
+                }
+                // A reconnect may replay a request whose result was lost after an iOS write.
+                let key = "thyme.executedDeviceRequests"
+                let recent = UserDefaults.standard.stringArray(forKey: key) ?? []
+                guard !recent.contains(request.id) else { throw APIError.message("设备请求已处理，不重复执行") }
+                UserDefaults.standard.set(Array(recent.suffix(63)) + [request.id], forKey: key)
+                result = try await phone.execute(request)
+            } else {
+                guard (config.hasDesktop && (request.action.hasPrefix("browser.") || request.action.hasPrefix("computer.")))
+                    || config.agent.connectors.contains(where: { request.action.hasPrefix($0.name + ".") })
+                else { throw APIError.message("尚未启用该工具") }
+                result = "已授权"
+            }
+        } catch {
+            self.error = error.localizedDescription
+            try await api.answer(session: session, approval: request.id, allowed: false, result: "设备操作未完成，请勿自动重试")
+            return
+        }
+        try await api.answer(session: session, approval: request.id, allowed: true, result: result)
+    }
+    #else
     func answer(_ approval: PendingApproval, allowed: Bool) {
         guard !answeringApproval, let id = remoteID else { return }; answeringApproval = true
         let api = RuntimeAPI(config: config)
@@ -523,8 +589,36 @@ import SwiftUI
             }
         }
     }
+    #endif
+    func watchComputer() async {
+        if desktopFrame != nil {
+            while !Task.isCancelled && desktopFrame != nil {
+                await refreshComputer()
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            }
+            return
+        }
+        guard config.cloud != nil, ChatStorage.fixture == nil, !computerWorking, !preparingCloud else { return }
+        while !Task.isCancelled {
+            do {
+                let (state, api) = try await cloudRuntime.inspectDesktop(config)
+                try Task.checkCancellation()
+                guard !preparingCloud, !computerWorking, desktopFrame == nil else { return }
+                cloudState = state
+                guard let api else { desktopPreview = nil; return }
+                // Older deployed agents lack preview. FC still knows the machine is running.
+                let image = try? await api.data("/v1/desktop/preview")
+                try Task.checkCancellation()
+                desktopPreview = image ?? screenshot
+            } catch {
+                if !Task.isCancelled { cloudState = .unavailable; desktopPreview = nil }
+                return
+            }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+        }
+    }
     func startComputer() {
-        guard !activeWork, !computerWorking else { return }
+        guard !activeWork, !computerWorking, desktopFrame == nil else { return }
         guard config.hasDesktop, config.hasModel else { navigate(.desktopSettings); return }
         computerWorking = true; computerError = nil; computerStatus = "正在准备云电脑"
         computerStarting = Task {
@@ -592,6 +686,13 @@ import SwiftUI
     }
     private func cleanComputer() async {
         let api = computerAPI, id = computerSession
+        if config.cloud != nil, let frame = desktopFrame {
+            desktopPreview = Data(base64Encoded: frame.data)
+            if frame.idleDeadline <= Date() {
+                desktopFrame = nil; computerSession = nil; computerAPI = nil
+                return
+            }
+        }
         desktopFrame = nil
         if let api, let id {
             do {

@@ -149,6 +149,7 @@
   struct RootView: View {
     @EnvironmentObject var store: AppStore
     var serviceAccess: (any ServiceAccess)? = nil
+    @State private var stream = ReplyStream()
     @State private var menuVisible = false
     @Environment(\.accessibilityReduceMotion) var reduced
     @Environment(\.scenePhase) var phase
@@ -171,7 +172,7 @@
                   switch store.tab {
                   case 1: GardenView()
                   case 2: CloudDesk()
-                  default: Messages(menuVisible: $menuVisible).frame(maxWidth: 680)
+                  default: Messages(menuVisible: $menuVisible, stream: stream).frame(maxWidth: 680)
                   }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if tabs > 0 {

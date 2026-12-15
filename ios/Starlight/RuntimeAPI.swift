@@ -29,7 +29,7 @@ struct RuntimeAPI {
         }
         let url = URL(string: config.runtimeURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path)!
         var r = URLRequest(url: url)
-        r.httpMethod = method; r.httpBody = body; r.timeoutInterval = 150
+        r.httpMethod = method; r.httpBody = body; r.timeoutInterval = path == "/v1/profile" ? 12 : 150
         r.setValue("Bearer \(config.runtimeToken)", forHTTPHeaderField: "Authorization")
         if !config.gatewayToken.isEmpty { r.setValue(config.gatewayToken, forHTTPHeaderField: "e2b-traffic-access-token") }
         if body != nil { r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
@@ -38,6 +38,7 @@ struct RuntimeAPI {
     private func checked(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else { throw APIError.message("Runtime 响应无效") }
         if !(200..<300).contains(http.statusCode) {
+            Task { @MainActor in DeviceLog.shared.add("Pi · HTTP \(http.statusCode)") }
             let value = try? JSONSerialization.jsonObject(with: data) as? [String: String]
             throw APIError.message(value?["error"] ?? "Runtime 返回 \(http.statusCode)")
         }
@@ -51,10 +52,14 @@ struct RuntimeAPI {
         var object: [String: Any] = [:]
         if let profileID {
             let agent = config.agent
-            let credentials: [String: Any] = [
+            var credentials: [String: Any] = [
                 "provider": ["apiKey": agent.provider.apiKey, "baseUrl": agent.provider.baseUrl],
                 "connectors": agent.connectors.map { ["url": $0.url, "token": $0.token] }
             ]
+            // Send only to the authenticated FC runtime. Keep this out of the profile and chat history.
+            if config.cloud != nil, let key = config.searchAPIKey, !key.isEmpty {
+                credentials["searchApiKey"] = key
+            }
             // FC credentials stay in the phone. The runtime controls its own display.
             object["profileID"] = profileID
             object["credentials"] = credentials
@@ -88,7 +93,12 @@ struct RuntimeAPI {
         return try JSONDecoder().decode(MCPProbe.self, from: await data("/v1/connectors/probe", method: "POST", object: ["connector": object]))
     }
     func live(id: String, after: Int) throws -> URLSessionWebSocketTask {
-        var r = try request("/v1/sessions/\(id)/live?after=\(after)")
+        try socket("/v1/sessions/\(id)/live?after=\(after)")
+    }
+    func desktopLive() throws -> URLSessionWebSocketTask { try socket("/v1/desktop/live", separateCursor: true) }
+    private func socket(_ path: String, separateCursor: Bool = false) throws -> URLSessionWebSocketTask {
+        var r = try request(path)
+        if separateCursor { r.setValue("separate", forHTTPHeaderField: "X-Thyme-Cursor") }
         var address = URLComponents(url: r.url!, resolvingAgainstBaseURL: false)!
         address.scheme = address.scheme == "https" ? "wss" : "ws"
         r.url = address.url
@@ -98,11 +108,13 @@ struct RuntimeAPI {
         socket.resume()
         return socket
     }
-    static func frame(requestID: String, text: String, attachments: [ContextAttachment]) throws -> URLSessionWebSocketTask.Message {
+    static func frame(requestID: String, text: String, attachments: [ContextAttachment], memories: [String] = []) throws -> URLSessionWebSocketTask.Message {
         let images = try attachments.filter { $0.kind == "image" }.map { item in
             ["type": "image", "mimeType": "image/jpeg", "data": try Data(contentsOf: item.url).base64EncodedString()]
         }
-        let bytes = try JSONSerialization.data(withJSONObject: ["type": "prompt", "text": text, "images": images, "requestId": requestID])
+        var payload: [String: Any] = ["type": "prompt", "text": text, "images": images, "requestId": requestID]
+        if !memories.isEmpty { payload["memories"] = memories }
+        let bytes = try JSONSerialization.data(withJSONObject: payload)
         return .string(String(decoding: bytes, as: UTF8.self))
     }
     func stop(id: String) async throws { _ = try await data("/v1/sessions/\(id)/stop", method: "POST", object: [:]) }

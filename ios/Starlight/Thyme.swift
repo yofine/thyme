@@ -158,69 +158,77 @@
     @AppStorage("season") var season = 0
     var body: some View {
       NavigationStack(path: $store.navigationPath) {
-        ZStack {
-          if store.showingHistory {
-            ChatHistory().frame(maxWidth: 560).frame(maxWidth: .infinity).background(
-              Light(intensity: 0.78)
-            ).transition(.move(edge: .leading)).zIndex(1)
-          } else {
-            GeometryReader { visible in
-              let covered = max(0, fullHeight - visible.size.height)
-              let tabs = store.immersive ? 0 : max(0, ThymeTabs.barHeight - covered)
-              VStack(spacing: 0) {
-                Group {
-                  switch store.tab {
-                  case 1: GardenView()
-                  case 2: CloudDesk()
-                  default: Messages(menuVisible: $menuVisible, stream: stream).frame(maxWidth: 680)
-                  }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if tabs > 0 {
-                  ThymeTabs().frame(maxWidth: .infinity).frame(height: tabs, alignment: .top)
-                    .opacity(tabs / ThymeTabs.barHeight).overlay {
-                      if menuVisible {
-                        Color(hex: 0x1D251B).opacity(0.24).ignoresSafeArea(edges: .bottom)
-                          .onTapGesture { menuVisible = false }
-                      }
-                    }
-                }
+        GeometryReader { visible in
+          let covered = max(0, fullHeight - visible.size.height)
+          let tabs = store.immersive ? 0 : max(0, ThymeTabs.barHeight - covered)
+          VStack(spacing: 0) {
+            Group {
+              switch store.tab {
+              case 1: GardenView()
+              case 2: CloudDesk()
+              default:
+                Messages(menuVisible: $menuVisible, stream: stream)
+                  .id(store.activeID).frame(maxWidth: 680)
               }
-            }.background {
-              GeometryReader { window in
-                Color.clear.onGeometryChange(for: CGFloat.self) {
-                  $0.size.height
-                } action: {
-                  fullHeight = $0
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if tabs > 0 {
+              ThymeTabs().frame(maxWidth: .infinity).frame(height: tabs, alignment: .top)
+                .opacity(tabs / ThymeTabs.barHeight).overlay {
+                  if menuVisible {
+                    Color(hex: 0x1D251B).opacity(0.24).ignoresSafeArea(edges: .bottom)
+                      .onTapGesture { menuVisible = false }
+                  }
                 }
-              }.ignoresSafeArea(.keyboard)
-            }.background(
-              Light(
-                intensity: store.tab == 1
-                  || (store.tab == 0 && store.messages.isEmpty && store.pendingPrompt == nil)
-                  ? 1 : 0.66
-              )
-              .overlay {
-                if store.tab == 1 {
-                  LinearGradient(
-                    colors: [.clear, .white.opacity(0.28)], startPoint: .init(x: 0.5, y: 0.54),
-                    endPoint: .init(x: 0.5, y: 0.74)
-                  ).ignoresSafeArea()
-                } else if store.tab == 0 && (!store.messages.isEmpty || store.pendingPrompt != nil)
-                {
-                  LinearGradient(
-                    colors: [
-                      Color(hex: 0xC1CFC2).opacity(0.19), Color(hex: 0xF2ECCF).opacity(0.05),
-                    ], startPoint: .top, endPoint: .bottom
-                  ).ignoresSafeArea()
-                }
-              })
+            }
           }
-        }.animation(reduced ? nil : .easeInOut(duration: 0.24), value: store.showingHistory)
+        }.background {
+          GeometryReader { window in
+            Color.clear.onGeometryChange(for: CGFloat.self) {
+              $0.size.height
+            } action: {
+              fullHeight = $0
+            }
+          }.ignoresSafeArea(.keyboard)
+        }.background(
+          Light(
+            intensity: store.tab == 1
+              || (store.tab == 0 && store.messages.isEmpty && store.pendingPrompt == nil)
+              ? 1 : 0.66
+          )
+          .overlay {
+            if store.tab == 1 {
+              LinearGradient(
+                colors: [.clear, .white.opacity(0.28)], startPoint: .init(x: 0.5, y: 0.54),
+                endPoint: .init(x: 0.5, y: 0.74)
+              ).ignoresSafeArea()
+            } else if store.tab == 0 && (!store.messages.isEmpty || store.pendingPrompt != nil)
+            {
+              LinearGradient(
+                colors: [
+                  Color(hex: 0xC1CFC2).opacity(0.19), Color(hex: 0xF2ECCF).opacity(0.05),
+                ], startPoint: .top, endPoint: .bottom
+              ).ignoresSafeArea()
+            }
+          })
+          .allowsHitTesting(!store.showingHistory)
+          .accessibilityHidden(store.showingHistory)
+          .overlay {
+            // Only the history page slides. The transcript keeps its viewport
+            // and doesn't inherit the transition when a new chat is selected.
+            ZStack {
+              if store.showingHistory {
+                ChatHistory().frame(maxWidth: 560).frame(maxWidth: .infinity)
+                  .background(Light(intensity: 0.78))
+                  .transition(.move(edge: .leading))
+              }
+            }.animation(reduced ? nil : .easeInOut(duration: 0.24), value: store.showingHistory)
+          }
           .toolbar(.hidden, for: .navigationBar)
           .navigationDestination(for: AppRoute.self) { route in
             Group {
               switch route {
               case .settings: Preferences()
+              case .diagnostics: DiagnosticLogView()
               case .desktopSettings, .modelSettings: ConnectionForm()
               case .connectors: Services(access: serviceAccess)
               case .look: Appearance()
@@ -239,6 +247,7 @@
         }
         .onChange(of: phase) { _, p in if p == .active { garden.syncIcon() } }
         .onChange(of: garden.stage) { _, _ in garden.syncIcon() }
+        .onAppear { store.memory = garden }
         .task { garden.syncIcon() }
         .alert(
           "提示",

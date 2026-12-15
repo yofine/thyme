@@ -1,3 +1,4 @@
+import { sharedAction, sharedFrame } from './desktop.js';
 import { SharedDesktop } from './shared-desktop.js';
 import { duplex } from './duplex.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -22,7 +23,7 @@ export async function makeServer(token: string, dir: string) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const sessions = new Map<string, RuntimeSession>(); const creating = new Set<string>();
   const occupied = (s: RuntimeSession) => process.env.THYME_DESKTOP === 'shared' &&
-    [...sessions.values()].some(other => other !== s && (other.busy || other.background || other.desktop?.manualActive));
+    [...sessions.values()].some(other => other !== s && other.desktop?.manualActive);
   const digest = createHash('sha256').update(token).digest();
   const authorized = (header = '') => timingSafeEqual(digest, createHash('sha256').update(header.replace(/^Bearer /, '')).digest());
   const server = createServer(async (request, response) => {
@@ -32,6 +33,13 @@ export async function makeServer(token: string, dir: string) {
       const url = new URL(request.url ?? '/', 'http://localhost');
       if (url.pathname === '/v1/health' && request.method === 'GET') return json(response, 200, { name: 'thyme Runtime', version: '0.1.0', agent: 'Pi Durable', deployment: process.env.RUNTIME_LOCATION ?? 'local-debug' });
       if (!authorized(request.headers.authorization)) throw new HttpError(401, 'Runtime Token 无效');
+      // The FC display belongs to the sandbox. Viewing or touching it needs no Pi session.
+      if (process.env.THYME_DESKTOP === 'shared') {
+        if (url.pathname === '/v1/desktop/frame' && request.method === 'GET')
+          return json(response, 200, await sharedFrame());
+        if (url.pathname === '/v1/desktop/action' && request.method === 'POST')
+          return json(response, 200, await sharedAction(await body(request)));
+      }
       // Read the existing display without creating a Pi session or taking the input lock.
       if (url.pathname === '/v1/desktop/preview' && request.method === 'GET' && process.env.THYME_DESKTOP === 'shared') {
         const image = await new SharedDesktop().screenshot();
@@ -57,6 +65,11 @@ export async function makeServer(token: string, dir: string) {
           if (!isDeepStrictEqual(config, s.config)) throw new HttpError(409, '配置已更改，请使用新的会话 ID');
           s.lastUsed = Date.now(); return json(response, 200, s.snapshot());
         }
+        if (sessions.size + creating.size >= 8) {
+          const idle = [...sessions.values()].filter(x => !x.busy && !x.background && !x.desktop?.manualActive)
+            .sort((a,b) => a.lastUsed - b.lastUsed)[0];
+          if (idle) { sessions.delete(idle.id); await idle.close(); }
+        }
         if (sessions.size + creating.size >= 8) throw new HttpError(429, '活跃对话过多，请关闭部分对话');
         const key = id ?? crypto.randomUUID(); if (creating.has(key)) throw new HttpError(409, '会话正在连接'); creating.add(key);
         try { const s = await RuntimeSession.create(config, dir, id, input.history); sessions.set(s.id, s); return json(response, 201, s.snapshot()); }
@@ -76,7 +89,7 @@ export async function makeServer(token: string, dir: string) {
         const input = await body(request, 12_000_000); if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 24_000) throw new HttpError(400, '请输入 1–24000 字符的任务');
         if (s.desktop?.manualActive || occupied(s)) throw new HttpError(409, '请先结束手动电脑会话，再交给 Agent 执行');
         if (input.requestId !== undefined && (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(input.requestId))) throw new HttpError(400, 'requestId 无效');
-        const fresh = await s.prompt(input.text.trim(), parseImages(input.images, s.config.provider.vision), input.requestId);
+        const fresh = await s.prompt(input.text.trim(), parseImages(input.images, s.config.provider.vision), input.requestId, false, input.memories);
         return fresh ? json(response, 202, { accepted: true }) : json(response, 200, { accepted: true, duplicate: true, ...s.snapshot() });
       }
       if (action === 'stop' && request.method === 'POST') { await s.stop(); return json(response, 200, { stopped: true }); }

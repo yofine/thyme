@@ -41,7 +41,7 @@
       let resume = paused
       paused = false
       reduce = reduced
-      let open = store.canStop
+      let open = store.busy
       let interrupted = ["已停止", "失败", "需要重连"].contains(store.current?.status ?? "")
       let wasWaiting = waiting
       let pending = store.pendingPrompt != nil || (store.busy && messages.last?.role == "user")
@@ -172,11 +172,11 @@
 #if DEBUG && os(iOS) && targetEnvironment(simulator)
   extension AppStore {
     /// Isolated replay of the two delivery patterns, with no networking or persisted messages.
-    func replayStream() async throws {
-      guard ChatStorage.fixture == "blank",
+    func replayStream(prompt: String? = nil) async throws {
+      guard ChatStorage.fixture == "blank" || prompt != nil,
         let index = conversations.firstIndex(where: { $0.id == activeID })
       else { return }
-      try await Task.sleep(for: .seconds(1))
+      if prompt == nil { try await Task.sleep(for: .seconds(1)) }
       if ProcessInfo.processInfo.arguments.contains("-longReply") {
         busy = true
         conversations[index].status = "回复中"
@@ -191,7 +191,7 @@
         busy = false
         return
       }
-      let question = "春天适合怎么养百里香？"
+      let question = prompt ?? "春天适合怎么养百里香？"
       busy = true
       pendingPrompt = question
       let hold = ProcessInfo.processInfo.arguments.contains("-holdReply")

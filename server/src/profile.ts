@@ -16,6 +16,7 @@ const Profile = Type.Object({
   connectorNames: Type.Array(Type.String({ minLength: 1, maxLength: 80 }), { maxItems: 12 }),
 }, strict);
 const Credentials = Type.Object({
+  searchApiKey: fields.searchApiKey,
   provider: Type.Pick(fields.provider, ['apiKey', 'baseUrl'], strict),
   desktop: Type.Optional(Type.Pick(fields.desktop, ['apiKey', 'apiUrl', 'domain'], strict)),
   connectors: Type.Array(Type.Pick(fields.connectors.items, ['url', 'token'], strict), { maxItems: 12 }),
@@ -55,6 +56,7 @@ export async function resolveProfile(dir: string, id: unknown, credentials: unkn
   return parseConfig({
     provider: { ...profile.provider, ...credentials.provider },
     phone: profile.phone,
+    ...(credentials.searchApiKey && { searchApiKey: credentials.searchApiKey }),
     ...(credentials.desktop && { desktop: { template: profile.desktopTemplate, ...credentials.desktop } }),
     connectors: credentials.connectors.map((c, i) => ({ ...c, name: profile.connectorNames[i] })),
   });

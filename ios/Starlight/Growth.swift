@@ -21,13 +21,15 @@
               } else {
                 Text(m.text).font(.title3.bold()).padding(.top, 14)
               }
-              Text(m.date.thymeTime + "  ·  已浇灌").font(.subheadline).foregroundStyle(
+              Text(m.date.thymeTime + (m.automatic == true ? "  ·  自动记住" : "  ·  已保存")).font(.subheadline).foregroundStyle(
                 Theme.secondary)
-              if let msg = source?.messages.first(where: { $0.id == id }) {
+              Text(PersonalMemory.eligible(m.text) ? "相关对话会将这条记忆提供给模型。" : "这条记忆仅保存在本机。")
+                .font(.footnote).foregroundStyle(Theme.secondary)
+              if let msg = source?.messages.first(where: { $0.id == (m.sourceMessage ?? m.id) }) {
                 caption("来自对话")
                 Button {
                   store.select(m.source)
-                  store.focusMessage = id
+                  store.focusMessage = msg.id
                 } label: {
                   HStack {
                     Image(systemName: "bubble.left")
@@ -35,7 +37,7 @@
                     Spacer()
                     Image(systemName: "chevron.right")
                   }
-                }.disabled(store.activeWork)
+                }
                 let files = source?.messages.flatMap { $0.attachments ?? [] } ?? []
                 if !files.isEmpty { caption("同一段对话里的文件") }
                 ForEach(files) { a in

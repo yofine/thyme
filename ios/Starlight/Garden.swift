@@ -1,14 +1,6 @@
 #if os(iOS)
   import SwiftUI
 
-  struct Memory: Codable, Identifiable {
-    var id: UUID
-    var source: UUID
-    var topic: String
-    var text: String
-    var date = Date()
-    var saved = false
-  }
   struct Journal: Codable {
     var entries: [Memory] = []
     var credited: Set<UUID> = []
@@ -16,9 +8,21 @@
     var files: [ContextAttachment] = []
     var chosen: Int?
   }
-  @MainActor final class Garden: ObservableObject {
+  @MainActor final class Garden: ObservableObject, ConversationMemory {
     static let names = ["萌芽", "展叶", "分枝", "繁茂"]
     @Published private(set) var book = Journal()
+    private var records: [UUID: PersonalMemory.Record] = [:]
+    private func reindex(_ journal: Journal) {
+      var next: [UUID: PersonalMemory.Record] = [:]
+      for item in journal.entries where item.saved {
+        if let old = records[item.id], old.text == item.text {
+          next[item.id] = old
+        } else {
+          next[item.id] = PersonalMemory.Record(item)
+        }
+      }
+      records = next
+    }
     @Published var problem: String?
     @Published var selected: UUID?
     @Published var grew = false
@@ -38,6 +42,7 @@
         if FileManager.default.fileExists(atPath: file.path) {
           let loaded = try JSONDecoder().decode(Journal.self, from: Data(contentsOf: file))
           guard (1...4).contains(loaded.dates.count) else { throw APIError.message("生长记录无效") }
+          reindex(loaded)
           book = loaded
         } else {
           try write(book)
@@ -52,6 +57,7 @@
       try FileManager.default.createDirectory(
         at: ChatStorage.directory, withIntermediateDirectories: true)
       try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtection])
+      reindex(value)
       book = value
     }
     @discardableResult func change(_ edit: (inout Journal) -> Void) -> Bool {
@@ -66,17 +72,101 @@
       }
     }
     var pending: [Memory] { book.entries.filter { !$0.saved } }
-    func suggest(_ m: ChatMessage, source: Conversation?) {
-      guard let source, !m.text.isEmpty else { return }
-      if let old = book.entries.first(where: { $0.id == m.id || $0.text == m.text }) {
-        if old.saved { problem = "这条记忆已经保存。" } else { selected = old.id }
-        return
+    func recall(_ query: String) -> [String] {
+      related(query).map(\.text)
+    }
+    private func related(_ query: String) -> [PersonalMemory.Record] {
+      PersonalMemory.related(query, from: book.entries.compactMap { records[$0.id] })
+    }
+    // New bubbles are a view of saved memories. Older pending items remain
+    // reviewable without being silently promoted into the model context.
+    var bubbles: [Memory] {
+      var topics = Set<String>()
+      let recent = book.entries.filter { $0.saved && $0.automatic != nil && topics.insert($0.topic).inserted }
+      return Array(recent.prefix(3)) + pending
+    }
+
+    private var extraction: Task<Void, Never>?
+    private var inFlight = Set<UUID>()
+    private var revision = 0
+
+    func command(_ message: ChatMessage, source: UUID) -> String? {
+      guard message.role == "user", let target = PersonalMemory.forgetTarget(message.text) else { return nil }
+      let matches = book.entries.filter { $0.saved && PersonalMemory.key($0.text).contains(target) }
+      let exact = matches.filter { PersonalMemory.key($0.text) == target }
+      let items = exact.isEmpty ? matches : exact
+      guard target.count >= 2, items.count <= 1 else { return "请在记忆页选择要忘记的内容。" }
+      guard let item = items.first else { return "没有找到对应的长期记忆。" }
+      forget(item.id)
+      return book.entries.contains(where: { $0.id == item.id })
+        ? "没有删除这条记忆。" : "已忘记这条记忆。原聊天记录会保留。"
+    }
+
+    // Serialise analyses, never chat. Each new turn sees the previous results.
+    // Deletion/edit invalidates outstanding responses before they can recreate a fact.
+    func consider(_ message: ChatMessage, source: UUID, store: AppStore) {
+      let provider = store.config.agent.provider
+      guard message.role == "user", message.memoryCommand != true,
+        message.attachments?.isEmpty != false, !provider.apiKey.isEmpty,
+        !message.text.isEmpty, message.text.count <= 4000, PersonalMemory.safe(message.text),
+        !message.text.hasPrefix("「"), !book.credited.contains(message.id),
+        !book.entries.contains(where: { ($0.sourceMessage ?? $0.id) == message.id }),
+        inFlight.insert(message.id).inserted else { return }
+      let previous = extraction
+      let version = revision
+      extraction = Task(priority: .utility) { [weak self, weak store] in
+        await previous?.value
+        guard let self else { return }
+        defer {
+          inFlight.remove(message.id)
+          if inFlight.isEmpty { extraction = nil }
+        }
+        guard let store, version == revision, store.config.agent.provider == provider,
+          let chat = store.conversations.first(where: { $0.id == source }),
+          let offset = chat.messages.firstIndex(where: { $0.id == message.id }) else { return }
+        let context = chat.messages[..<offset].suffix(6).compactMap { previous -> String? in
+          guard previous.role == "user", previous.memoryCommand != true,
+            previous.attachments?.isEmpty != false, previous.text.count <= 400,
+            !previous.text.hasPrefix("「"), PersonalMemory.safe(previous.text) else { return nil }
+          return previous.text
+        }
+        let candidates = related(message.text)
+        do {
+          let facts = try await MemoryModel(provider: provider).extract(
+            current: message.text, context: Array(context.suffix(2)), existing: candidates.map(\.text))
+          guard !Task.isCancelled, version == revision, store.config.agent.provider == provider,
+            store.conversations.first(where: { $0.id == source })?.messages.contains(where: {
+              $0.id == message.id && $0.text == message.text
+            }) == true else { return }
+          save(facts, from: message, source: source, candidates: candidates)
+        } catch {
+          DeviceLog.shared.failure("记忆整理", error)
+        }
       }
-      let topic =
-        ["写作", "咖啡", "音乐", "运动", "作息", "阅读", "旅行", "工作"].first(where: m.text.contains)
-        ?? String(m.text.prefix(3))
-      let item = Memory(id: m.id, source: source.id, topic: topic, text: m.text)
-      if change({ $0.entries.insert(item, at: 0) }) { selected = nil }
+    }
+
+    private func save(_ facts: [MemoryModel.Fact], from message: ChatMessage, source: UUID,
+                      candidates: [PersonalMemory.Record]) {
+      guard !facts.isEmpty else { return }
+      var seen = Set(book.entries.map { PersonalMemory.key($0.text) })
+      var remove = Set<UUID>()
+      var additions: [Memory] = []
+      for fact in facts {
+        guard seen.insert(PersonalMemory.key(fact.text)).inserted else { continue }
+        if let index = fact.replaces {
+          guard candidates.indices.contains(index),
+            let old = book.entries.first(where: { $0.id == candidates[index].id }),
+            old.automatic == true, old.date <= message.date, remove.insert(old.id).inserted else { continue }
+        }
+        additions.append(Memory(id: UUID(), source: source, topic: fact.topic, text: fact.text,
+          date: message.date, saved: true, automatic: true, sourceMessage: message.id,
+          keywords: [fact.category].compactMap { $0 } + fact.keywords, general: fact.general))
+      }
+      guard !additions.isEmpty else { return }
+      change { journal in
+        journal.entries.removeAll { remove.contains($0.id) }
+        journal.entries.insert(contentsOf: additions, at: 0)
+      }
     }
     func update(_ item: Memory, water: Bool = false) {
       guard let index = book.entries.firstIndex(where: { $0.id == item.id }),
@@ -88,6 +178,12 @@
       else {
         problem = "请填写一条不同的记忆。"
         return
+      }
+      if item.text != book.entries[index].text {
+        if m.saved { m.automatic = false }
+        m.keywords = nil
+        m.general = false
+        m.date = Date()
       }
       let previous = stage
       let ok = change { j in
@@ -104,12 +200,13 @@
         j.entries.insert(m, at: 0)
       }
       if ok {
+        revision += 1
         selected = nil
         grew = stage > previous
       }
     }
     func forget(_ id: UUID) {
-      if change({ $0.entries.removeAll { $0.id == id } }) { selected = nil }
+      if change({ $0.entries.removeAll { $0.id == id } }) { revision += 1; selected = nil }
     }
     func removeFile(_ item: ContextAttachment) {
       guard book.files.contains(where: { $0.id == item.id }) else { return }
@@ -180,6 +277,10 @@
     @State private var more = false
     @State private var note = ""
     @AppStorage("season") var season = 0
+    func openBubble(_ m: Memory) {
+      if m.saved { store.navigate(.memory(m.id)) }
+      else { garden.selected = m.id }
+    }
     var chosen: Memory? { garden.pending.first { $0.id == garden.selected } }
     var body: some View {
       VStack(spacing: 0) {
@@ -254,8 +355,8 @@
         }
       }
       .sheet(item: $preview) { AttachmentPreview(attachment: $0) }
-      .confirmationDialog("待确认的记忆", isPresented: $more) {
-        ForEach(garden.pending) { m in Button(String(m.text.prefix(35))) { garden.selected = m.id }
+      .confirmationDialog("记忆", isPresented: $more) {
+        ForEach(garden.bubbles) { m in Button(String(m.text.prefix(35))) { openBubble(m) }
         }
       }
       .fileImporter(
@@ -305,19 +406,21 @@
               .position(x: w * [0.31, 0.24, 0.46, 0.70][i], y: [166, 230, 191, 266][i])
             }
           }
+          let bubbles = garden.bubbles
           ForEach(
             Array(
-              (absorbing.map { [$0] + garden.pending } ?? garden.pending).prefix(3).enumerated()),
+              (absorbing.map { [$0] + bubbles } ?? bubbles).prefix(3).enumerated()),
             id: \.element.id
           ) { i, m in
             let active = absorbing?.id == m.id && falling
             Button {
-              if i == 2 && garden.pending.count > 3 { more = true } else { garden.selected = m.id }
+              if i == 2 && bubbles.count > 3 { more = true } else { openBubble(m) }
             } label: {
               Dew(
-                text: i == 2 && garden.pending.count > 3 ? "+\(garden.pending.count-2)" : m.topic,
+                text: i == 2 && bubbles.count > 3 ? "+\(bubbles.count-2)" : m.topic,
                 size: garden.selected == m.id ? 96 : [80, 70, 60][i], gold: i == 0)
-            }.accessibilityLabel(m.text).allowsHitTesting(absorbing == nil)
+            }.accessibilityLabel(i == 2 && bubbles.count > 3 ? "更多记忆" : m.text)
+              .accessibilityIdentifier("memoryBubble-\(i)").allowsHitTesting(absorbing == nil)
               .offset(y: floating && !reduced ? -4 : 3)
               .animation(
                 reduced
@@ -353,7 +456,7 @@
         }.font(.subheadline).foregroundStyle(Theme.secondary)
         TextField("记忆内容", text: $edit, axis: .vertical).lineLimit(1...3).font(.title3.bold())
           .focused($editing)
-        Text("浇灌后，这条记忆会保存在本机。").font(.subheadline).foregroundStyle(Theme.secondary)
+        Text("浇灌后保存在本机，相关对话会将它提供给模型。").font(.subheadline).foregroundStyle(Theme.secondary)
         HStack(spacing: 27) {
           Button("编辑") { editing = true }
           Button("忽略") { garden.forget(m.id) }.foregroundStyle(Theme.secondary)
@@ -428,7 +531,7 @@
               || $0.topic.contains(query))
         }
         if items.isEmpty {
-          Text(query.isEmpty ? "长按对话中的消息，生成记忆气泡" : "没有找到记忆").font(.subheadline).foregroundStyle(
+          Text(query.isEmpty ? "聊到你的习惯和偏好时，记忆会出现在这里。" : "没有找到记忆").font(.subheadline).foregroundStyle(
             Theme.secondary
           ).padding(.top, 36)
         }

@@ -10,7 +10,7 @@
       case (true, true): "已保存到本机"
       case (true, false): "已配置模型"
       case (false, true): "已配置云电脑"
-      case (false, false): "未设置"
+      case (false, false): store.config.searchAPIKey == nil ? "未设置" : "已配置 AI 搜索"
       }
     }
     var body: some View {
@@ -29,6 +29,8 @@
               row(
                 "sun.horizon", "外观",
                 season < 0 ? "跟随季节" : ["春 · 晨露", "夏 · 林荫", "秋 · 斜阳", "冬 · 薄霜"][season], .look)
+              Divider().padding(.leading, 42)
+              row("list.bullet.rectangle", "运行日志", "", .diagnostics)
             }.panel().padding(.horizontal, 18)
           }
         }
@@ -55,6 +57,8 @@
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) var dismiss
     @State private var apiKey = ""
+    @State private var search = ""
+    private var searchKey: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
     @State private var model = ProviderConfig.bailian.model
     private var models: [String] {
       let choices = [ProviderConfig.bailian.model, "qwen3.8-max", "qwen3.7-plus"]
@@ -76,6 +80,10 @@
       Page("模型与云电脑") {
         ScrollView {
           VStack(alignment: .leading, spacing: 14) {
+            if !store.config.hasModel && !store.config.hasDesktop {
+              Text("填入模型密钥即可聊天，填入沙箱密钥即可使用云电脑。两项都填好后，thyme 就能帮你操作桌面。")
+                .font(.subheadline).foregroundStyle(Theme.secondary).padding(.horizontal, 8)
+            }
             HStack {
               Label("模型", systemImage: "circle.hexagongrid").font(.headline)
               Spacer()
@@ -111,8 +119,26 @@
             VStack(spacing: 0) {
               key("填写沙箱密钥", $cloud.apiKey)
             }.panel()
+            HStack {
+              Label("AI 搜索", systemImage: "magnifyingglass").font(.headline)
+              Spacer()
+              Text("火山引擎").font(.subheadline).foregroundStyle(Theme.secondary)
+            }.padding(.horizontal, 8).padding(.top, 24)
+            HStack(spacing: 8) {
+              key("填写豆包搜索 Custom 版密钥", $search)
+              if !search.isEmpty {
+                Button { search = "" } label: {
+                  Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.secondary)
+                    .frame(width: 32, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("清除搜索密钥")
+              }
+            }.panel()
+            if !searchKey.isEmpty && (modelKey.isEmpty || cloudKey.isEmpty) {
+              Text("可先保存搜索密钥，配好模型和云电脑后即可联网搜索。")
+                .font(.footnote).foregroundStyle(Theme.secondary).padding(.horizontal, 8)
+            }
             if !error.isEmpty { Text(error).foregroundStyle(Theme.warning) }
-            if store.activeWork || store.computerWorking || store.desktopFrame != nil {
+            if store.activeWork || store.computerWorking || (store.desktopFrame != nil && !store.sharedScreen) {
               Text("请先结束当前任务或桌面会话，再保存设置。").font(.footnote)
             }
           }.textInputAutocapitalization(.never).autocorrectionDisabled().padding(18).padding(
@@ -129,6 +155,7 @@
       }.onAppear {
         guard !loaded else { return }
         loaded = true
+        search = store.config.searchAPIKey ?? ""
         apiKey = existing.apiKey
         model = existing.model.isEmpty ? ProviderConfig.bailian.model : existing.model
         if let saved = store.config.cloud {
@@ -144,9 +171,10 @@
       let unchanged =
         modelKey == existing.apiKey && cloudKey == savedCloudKey
         && (modelKey.isEmpty || model == existing.model)
+        && searchKey == (store.config.searchAPIKey ?? "")
       return !loaded || unchanged
         || store.computerWorking || store.activeWork
-        || store.desktopFrame != nil
+        || (store.desktopFrame != nil && !store.sharedScreen)
     }
     func key(_ hint: String, _ value: Binding<String>) -> some View {
       HStack {
@@ -160,7 +188,12 @@
     }
     func save() {
       guard !disabled else { return }
+      guard searchKey.utf8.count <= 4096, !searchKey.contains(where: \.isWhitespace) else {
+        error = "请检查豆包搜索密钥，密钥中不能包含空格或换行。"
+        return
+      }
       var next = store.config
+      next.searchAPIKey = searchKey.isEmpty ? nil : searchKey
       if modelKey != existing.apiKey || (!modelKey.isEmpty && model != existing.model) {
         next.agent.provider = .bailian(key: modelKey, model: model)
       }
@@ -176,6 +209,26 @@
         try store.save(next)
         dismiss()
       } catch { self.error = error.localizedDescription }
+    }
+  }
+#endif
+
+#if os(iOS)
+  struct DiagnosticLogView: View {
+    @ObservedObject private var log = DeviceLog.shared
+    var body: some View {
+      Page("运行日志") {
+        HStack {
+          Button("复制") { copyText(log.lines.joined(separator: "\n")) }
+          Spacer()
+          Button("清空", role: .destructive) { log.clear() }
+        }.padding(.horizontal, 24).disabled(log.lines.isEmpty)
+        ScrollView {
+          Text(log.lines.isEmpty ? "暂无日志" : log.lines.reversed().joined(separator: "\n"))
+            .font(.system(.footnote, design: .monospaced)).lineSpacing(6)
+            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled).padding(22)
+        }
+      }
     }
   }
 #endif

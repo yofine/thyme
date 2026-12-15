@@ -42,9 +42,22 @@ enum SecureStore {
         #endif
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data else { throw StorageError.keychain(status) }
-        return try JSONDecoder().decode(AppConfig.self, from: data)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw StorageError.keychain(status) }
+        var config = try (item as? Data).map { try JSONDecoder().decode(AppConfig.self, from: $0) }
+        #if os(iOS)
+        // Earlier development builds provisioned search separately. Move it into
+        // the same Keychain record as the other settings before removing the old item.
+        if let legacy = try read(String.self, account: "volc-web-search") {
+            if config?.searchAPIKey == nil && !legacy.isEmpty {
+                var migrated = config ?? AppConfig()
+                migrated.searchAPIKey = legacy
+                try save(migrated)
+                config = migrated
+            }
+            try write(nil as String?, account: "volc-web-search")
+        }
+        #endif
+        return config
     }
     static func save(_ config: AppConfig) throws {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "config"]

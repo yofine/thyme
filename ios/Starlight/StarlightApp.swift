@@ -17,7 +17,7 @@ import SwiftUI
         #else
           RootView()
         #endif
-      }.onChange(of: scenePhase) { _, phase in store.sceneChanged(phase) }.environmentObject(store)
+      }.onChange(of: scenePhase, initial: true) { _, phase in store.sceneChanged(phase) }.environmentObject(store)
         .environment(\.locale, Locale(identifier: "zh_CN")).preferredColorScheme(.light)
         #if os(macOS)
           .frame(minWidth: 390, idealWidth: 420, minHeight: 700, idealHeight: 850)

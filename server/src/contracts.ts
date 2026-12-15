@@ -8,6 +8,7 @@ export function parseConnector(value: unknown): Static<typeof MCPConfigSchema> {
   return value;
 }
 export const ConfigSchema = Type.Object({
+  searchApiKey: Type.Optional(text(4096)),
   provider: Type.Object({
     name: text(80), api: Type.Union([Type.Literal('openai-completions'), Type.Literal('openai-responses'), Type.Literal('anthropic-messages')]),
     baseUrl: text(), model: text(160), apiKey: text(4096), vision: Type.Boolean(),
@@ -40,7 +41,7 @@ export function checkURL(value: string, page = false): URL {
 }
 export function redact(error: unknown, config?: Config): string {
   let message = error instanceof Error ? error.message : '执行失败';
-  const secrets = [config?.provider.apiKey, config?.desktop?.apiKey, ...config?.connectors.flatMap(c => [c.token, c.url, ...new URL(c.url).searchParams.values()]) ?? []].filter((x): x is string => Boolean(x));
+  const secrets = [config?.searchApiKey, config?.provider.apiKey, config?.desktop?.apiKey, ...config?.connectors.flatMap(c => [c.token, c.url, ...new URL(c.url).searchParams.values()]) ?? []].filter((x): x is string => Boolean(x));
   for (const secret of secrets) message = message.split(secret).join('[redacted]');
   return message.replace(/Bearer\s+[^\s"']+/gi, 'Bearer [redacted]').slice(0, 1500);
 }

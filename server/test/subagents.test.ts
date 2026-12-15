@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { makeServer } from '../src/http.js';
 
-test('duplex Pi: launch, interleave chat, child question, parent reply, hidden result, reconnect', { timeout: 15000 }, async () => {
+test('duplex Pi: launch, interleave chat, child question, parent reply, hidden result, reconnect', { timeout: 15000 }, async t => {
   const trace: string[] = [];
   const previous = process.env.THYME_DESKTOP;
   process.env.THYME_DESKTOP = 'shared';
@@ -22,6 +22,7 @@ test('duplex Pi: launch, interleave chat, child question, parent reply, hidden r
     const input = JSON.parse(body);
     const names = input.tools.map((t: any) => t.function.name);
     const child = names.includes('message_parent');
+    assert.equal(input.enable_thinking, true);
     const system = input.messages.filter((m: any) => m.role === 'system').map((m: any) => m.content).join('\n');
     assert.equal(system.split('亲爱的 thyme，').length - 1, child ? 0 : 1);
     assert.equal(system.includes('愿你拥有许多个春天。'), !child);
@@ -92,7 +93,16 @@ test('duplex Pi: launch, interleave chat, child question, parent reply, hidden r
   const runtime = await makeServer(token,dir);
   runtime.server.listen(0,'127.0.0.1'); await once(runtime.server,'listening');
   const base = 'http://127.0.0.1:'+(runtime.server.address() as any).port;
-  const config = {provider:{name:'fixture',api:'openai-completions',baseUrl:'http://127.0.0.1:'+(provider.address() as any).port,model:'test',apiKey:'test-key',vision:true},phone:[],connectors:[]};
+  // Keep the provider's real hostname through Pi's request hooks, then serve the stream locally.
+  const baseUrl = 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1';
+  const send = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url: string | URL | Request, init?: RequestInit) => {
+    const target = new URL(url instanceof Request ? url.url : String(url));
+    if (target.hostname === '127.0.0.1') return send(url, init);
+    assert.equal(target.href, baseUrl + '/chat/completions');
+    return send('http://127.0.0.1:' + (provider.address() as any).port, init);
+  });
+  const config = {provider:{name:'百炼',api:'openai-completions',baseUrl,model:'qwen3.8-flash',apiKey:'test-key',vision:true},phone:[],connectors:[]};
   const headers = {Authorization:'Bearer '+token};
   const connect = async (id?: string) => await (await fetch(base+'/v1/sessions',{method:'POST',headers,body:JSON.stringify({id,config})})).json() as any;
   const { id } = await connect();

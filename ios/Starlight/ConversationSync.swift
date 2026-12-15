@@ -22,6 +22,14 @@ enum ConversationSync {
             }
             return result
         }
+        // Local-only memory commands are deliberately absent from imported history.
+        // Keep the phone's copy when Pi merely echoes that seed on first connect.
+        if local.contains(where: { $0.memoryCommand == true }), remote.count <= local.count {
+            let sent = local.filter { $0.memoryCommand != true && !$0.text.isEmpty }
+            if sent.count >= remote.count && zip(sent.suffix(remote.count), remote).allSatisfy({ item, echo in
+                item.role == echo.role && contextText(item.text, attachments: item.attachments ?? []) == echo.text
+            }) { return local }
+        }
         // A newly provisioned sandbox only echoes the phone's imported history.
         for remoteIndex in remote.indices.reversed() where remote[remoteIndex].role == "user" {
             if let localIndex = local.lastIndex(where: {

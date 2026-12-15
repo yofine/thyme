@@ -8,8 +8,8 @@
       let cloud: CloudSandboxConfig?
     }
     private var watch: Watch {
-      Watch(visible: phase == .active, manual: active,
-            preparing: !active && (store.computerWorking || store.preparingCloud), cloud: store.config.cloud)
+      Watch(visible: phase == .active, manual: active && !store.sharedScreen,
+            preparing: store.config.cloud == nil && !active && store.computerWorking, cloud: store.config.cloud)
     }
     @State var keyboard = false
     @State var fullscreen = false
@@ -21,6 +21,13 @@
     @State private var availableWidth: CGFloat = 0
     var wide: Bool { availableWidth >= 720 }
     var active: Bool { store.desktopFrame != nil }
+    private var connecting: Bool {
+      store.computerWorking || store.preparingCloud ||
+        (store.config.cloud != nil && [.checking, .running].contains(store.cloudState))
+    }
+    private var showsDesktop: Bool {
+      active || connecting || (store.config.cloud != nil && store.cloudState == .unavailable)
+    }
     var body: some View {
       VStack(spacing: 10) {
         if !fullscreen {
@@ -28,43 +35,22 @@
             Text("云电脑").font(.title2.bold())
             Spacer()
             CircleControl(icon: "gearshape", label: "云电脑设置") { store.navigate(.desktopSettings) }
-              .disabled(active || store.computerWorking)
+              .disabled((active && !store.sharedScreen) || store.computerWorking)
           }.padding(.leading, 23).padding(.trailing, 12).frame(height: 54)
         }
-        if let frame = store.desktopFrame {
+        if showsDesktop {
           HStack {
-            Circle().fill(Theme.accent).frame(width: 8, height: 8)
-            Text(store.computerStatus)
+            Circle().fill(active ? Theme.accent : Theme.secondary).frame(width: 8, height: 8)
+            Text(active ? store.computerStatus : connecting ? "连接中" : "未连接")
             Spacer()
-            Button("结束") { Task { await store.endComputer() } }.foregroundStyle(Theme.warning)
+            if active && !store.sharedScreen {
+              Button("结束") { Task { await store.endComputer() } }.foregroundStyle(Theme.warning)
+            }
           }.font(.subheadline).padding(.horizontal, 26).frame(minHeight: 36)
           let layout =
             wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 10))
           layout {
-            ScrollView([.horizontal, .vertical], showsIndicators: false) {
-              GeometryReader { g in
-                if let bytes = Data(base64Encoded: frame.data) {
-                  ScreenshotImage(data: bytes).overlay(alignment: .topLeading) {
-                    Image(systemName: "cursorarrow").foregroundStyle(.black).shadow(
-                      color: .white, radius: 1
-                    )
-                    .offset(x: pointer.x * g.size.width, y: pointer.y * g.size.height)
-                    .allowsHitTesting(false)
-                  }.contentShape(Rectangle()).onTapGesture { point in
-                    pointer = CGPoint(x: point.x / g.size.width, y: point.y / g.size.height)
-                    click("click")
-                  }
-                }
-              }.aspectRatio(CGFloat(frame.width) / CGFloat(max(frame.height, 1)), contentMode: .fit)
-                .containerRelativeFrame(.horizontal) { w, _ in
-                  w * ((zoom ? 2 : 1) * (fullscreen && availableWidth < 720 ? 1.45 : 1))
-                }
-            }.aspectRatio(
-              fullscreen && !keyboard && availableWidth < 720 ? 1.05 : 1.6, contentMode: .fit
-            ).clipShape(
-              RoundedRectangle(cornerRadius: 17)
-            ).accessibilityIdentifier("desktopViewport")
-              .padding(.horizontal, fullscreen ? 0 : 19)
+            viewport
             VStack(spacing: 10) {
               HStack {
                 tool("cursorarrow", "触控板") {
@@ -84,13 +70,15 @@
                   "全屏"
                 ) { fullscreen.toggle() }
               }
-              if keyboard { keys } else { pad }
+              Group {
+                if keyboard { keys } else { pad }
+              }.disabled(!active).allowsHitTesting(active)
             }.frame(width: wide ? (fullscreen && !keyboard ? 240 : min(340, availableWidth * 0.38)) : nil)
           }
         } else {
           idle
         }
-        if let error = store.computerError {
+        if let error = store.computerError, active || !connecting {
           Text(error).font(.footnote).foregroundStyle(Theme.warning).padding(.horizontal)
         }
       }.frame(maxHeight: .infinity, alignment: .top).onGeometryChange(for: CGFloat.self) {
@@ -100,13 +88,55 @@
       }.padding(.bottom, 10).task(id: watch) {
         if watch.visible && !watch.preparing { await store.watchComputer() }
       }.onChange(of: active) { _, v in
-        if !v {
+        if !v && !showsDesktop {
           fullscreen = false
           keyboard = false
         }
       }
       .onChange(of: fullscreen) { _, v in store.immersive = v }
-      .onDisappear { store.immersive = false }
+      .onDisappear { store.setDesktopVisible(false); store.immersive = false }
+    }
+    private var viewport: some View {
+      ZStack {
+        Theme.accent.opacity(0.07)
+        if let frame = store.desktopFrame ?? store.desktopPreview {
+          ScrollView([.horizontal, .vertical], showsIndicators: false) {
+            GeometryReader { g in
+              if let bytes = Data(base64Encoded: frame.data) {
+                ScreenshotImage(data: bytes)
+                  .overlay {
+                    if store.sharedScreen {
+                      CursorLayer(cursor: store.desktopCursor, size: g.size)
+                    }
+                  }.contentShape(Rectangle()).onTapGesture { point in
+                  guard active, !store.computerWorking else { return }
+                  pointer = CGPoint(x: point.x / g.size.width, y: point.y / g.size.height)
+                  click("click", absolute: true)
+                }
+              }
+            }.aspectRatio(CGFloat(frame.width) / CGFloat(max(frame.height, 1)), contentMode: .fit)
+              .containerRelativeFrame(.horizontal) { w, _ in
+                w * ((zoom ? 2 : 1) * (fullscreen && availableWidth < 720 ? 1.45 : 1))
+              }
+          }.allowsHitTesting(active).opacity(active ? 1 : 0.45)
+        }
+        if !active {
+          VStack(spacing: 10) {
+            if connecting {
+              ProgressView().tint(Theme.accent).accessibilityLabel("正在连接桌面")
+              if store.computerWorking {
+                Button("取消启动") { Task { await store.endComputer() } }
+              }
+            } else {
+              Button(action) { store.startComputer() }
+            }
+          }.font(.subheadline).padding(14)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        }
+      }.aspectRatio(fullscreen && !keyboard && !wide ? 1.05 : 1.6, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 17))
+        .accessibilityIdentifier("desktopViewport")
+        .padding(.horizontal, fullscreen ? 0 : 19)
     }
     private var status: String {
       guard store.config.cloud != nil, !store.computerWorking, store.computerStatus != "待断开"
@@ -114,7 +144,7 @@
       if store.preparingCloud { return store.deploymentStatus }
       switch store.cloudState {
       case .checking: return "正在连接云电脑…"
-      case .running: return "运行中"
+      case .running: return "正在加载桌面…"
       case .paused: return "已休眠"
       case .unavailable: return "暂时无法获取状态"
       case .absent: return "未启动"
@@ -122,9 +152,8 @@
     }
     private var action: String {
       if !store.config.hasDesktop { return "配置云电脑" }
-      if !store.config.hasModel { return "配置模型" }
+      if store.config.cloud == nil && !store.config.hasModel { return "配置模型" }
       switch store.cloudState {
-      case .running: return "接管云电脑"
       case .paused: return "唤醒云电脑"
       case .unavailable: return "重新连接"
       default: return "启动云电脑"
@@ -133,28 +162,17 @@
     var idle: some View {
       VStack(spacing: 20) {
         Spacer()
-        if store.cloudState == .running, let image = store.desktopPreview ?? store.screenshot {
-          ScreenshotImage(data: image).aspectRatio(1.6, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 17)).padding(.horizontal, 19)
-            .accessibilityLabel("云电脑预览")
-        } else {
-          Image(systemName: "cloud").font(.system(size: 52, weight: .light)).foregroundStyle(
-            Theme.accent)
-        }
+        Image(systemName: "cloud").font(.system(size: 52, weight: .light)).foregroundStyle(
+          Theme.accent)
         Text(status).font(.title3.bold())
-        if store.computerWorking {
-          ProgressView()
-          Button("取消启动") { Task { await store.endComputer() } }
-        } else if store.preparingCloud || (store.config.cloud != nil && store.cloudState == .checking) {
-          ProgressView()
-        } else if store.computerStatus == "待断开" {
+        if store.computerStatus == "待断开" {
           Button("重试断开") { Task { await store.endComputer() } }
         } else {
           Button {
             store.startComputer()
           } label: {
             Text(action).primaryAction()
-          }.frame(maxWidth: 205).disabled(store.activeWork)
+          }.frame(maxWidth: 205)
         }
         Spacer()
         Spacer()
@@ -174,7 +192,13 @@
             Text("单指移动光标，双指滚动").font(.footnote)
           }.foregroundStyle(Theme.accent)
           Trackpad(
-            point: $pointer, tap: { click($0) },
+            move: { dx, dy in
+              if store.sharedScreen { store.movePointer(dx, dy) }
+              else {
+                pointer.x = max(0, min(1, pointer.x + CGFloat(dx) / 1020))
+                pointer.y = max(0, min(1, pointer.y + CGFloat(dy) / 645))
+              }
+            }, end: { store.flushMovement() }, tap: { click("click") },
             scroll: { dir in Task { await store.computerAction("scroll", direction: dir) } })
         }.frame(minHeight: 60)
         Divider()
@@ -214,50 +238,96 @@
         }.padding(.horizontal, 14)
       }.disabled(store.computerWorking)
     }
-    func click(_ mode: String) {
+    func click(_ mode: String, absolute: Bool = false) {
+      if store.sharedScreen && !absolute {
+        store.tapPointer(right: mode == "right_click")
+        return
+      }
       guard let frame = store.desktopFrame else { return }
       let x = Int(pointer.x * CGFloat(frame.width - 1))
       let y = Int(pointer.y * CGFloat(frame.height - 1))
       Task { await store.computerAction(mode, x: x, y: y) }
     }
   }
+  private struct CursorLayer: View {
+    @ObservedObject var cursor: DesktopCursor
+    let size: CGSize
+    var body: some View {
+      if let p = cursor.point {
+        // Anchor the tip, not the center, to the same pixel used by X11 for clicks.
+        Path { path in
+          path.move(to: .zero)
+          for point in [CGPoint(x: 1, y: 16), CGPoint(x: 5, y: 12), CGPoint(x: 8, y: 19),
+                        CGPoint(x: 11, y: 17.5), CGPoint(x: 8, y: 11), CGPoint(x: 14, y: 11)] {
+            path.addLine(to: point)
+          }
+          path.closeSubpath()
+        }.fill(.black).stroke(.white, style: StrokeStyle(lineWidth: 1.3, lineJoin: .round))
+          .frame(width: size.width, height: size.height, alignment: .topLeading)
+          .offset(x: p.x * size.width / 1280, y: p.y * size.height / 800)
+          .allowsHitTesting(false).accessibilityHidden(true)
+      }
+    }
+  }
   struct Trackpad: UIViewRepresentable {
-    @Binding var point: CGPoint
-    let tap: (String) -> Void
+    let move: (Int, Int) -> Void
+    let end: () -> Void
+    let tap: () -> Void
     let scroll: (String) -> Void
     func makeCoordinator() -> Handler { Handler(self) }
     func updateUIView(_ uiView: UIView, context: Context) { context.coordinator.pad = self }
     func makeUIView(context: Context) -> UIView {
       let v = UIView()
       v.isMultipleTouchEnabled = true
+      v.accessibilityIdentifier = "desktopPad"
       let handler = context.coordinator
       let pan = UIPanGestureRecognizer(target: handler, action: #selector(Handler.pan))
       v.addGestureRecognizer(pan)
       let one = UITapGestureRecognizer(target: handler, action: #selector(Handler.tap))
-      let two = UITapGestureRecognizer(target: handler, action: #selector(Handler.tap))
-      two.numberOfTapsRequired = 2
-      one.require(toFail: two)
       v.addGestureRecognizer(one)
-      v.addGestureRecognizer(two)
       return v
     }
     class Handler: NSObject {
       var pad: Trackpad
       init(_ pad: Trackpad) { self.pad = pad }
       @objc func tap(_ t: UITapGestureRecognizer) {
-        pad.tap(t.numberOfTapsRequired == 1 ? "click" : "double_click")
+        pad.tap()
       }
+      private var fingers = 0
+      private var remainder = CGPoint.zero
       @objc func pan(_ t: UIPanGestureRecognizer) {
         let d = t.translation(in: t.view)
-        if t.numberOfTouches == 2 {
-          if abs(d.y) < 30 { return }
-          pad.scroll(d.y < 0 ? "down" : "up")
-        } else if t.numberOfTouches == 1 {
-          let p = pad.point
-          pad.point = CGPoint(
-            x: max(0, min(1, p.x + d.x / 340)), y: max(0, min(1, p.y + d.y / 215)))
-        }
         t.setTranslation(.zero, in: t.view)
+        let finished = t.state == .ended || t.state == .cancelled || t.state == .failed
+        defer {
+          if finished {
+            pad.end()
+            fingers = 0
+            remainder = .zero
+          }
+        }
+        guard t.state != .cancelled, t.state != .failed else { return }
+        let count = finished ? fingers : t.numberOfTouches
+        if count != fingers {
+          let wasMoving = fingers != 0
+          fingers = count
+          remainder = .zero
+          if wasMoving { return }
+        }
+        if count == 2 {
+          remainder.y += d.y
+          if abs(remainder.y) >= 30 {
+            pad.scroll(remainder.y < 0 ? "down" : "up")
+            remainder.y = 0
+          }
+        } else if count == 1 {
+          remainder.x += d.x * 3
+          remainder.y += d.y * 3
+          let dx = remainder.x.rounded(), dy = remainder.y.rounded()
+          remainder.x -= dx
+          remainder.y -= dy
+          pad.move(Int(dx), Int(dy))
+        }
       }
     }
   }

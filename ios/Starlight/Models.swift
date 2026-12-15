@@ -61,6 +61,7 @@ struct AppConfig: Codable, Equatable {
     var gatewayToken = ""
     var agent = AgentConfig()
     var cloud: CloudSandboxConfig?
+    var searchAPIKey: String?
     var hasRuntime: Bool { cloud != nil || !runtimeToken.isEmpty }
     #if os(iOS)
     var hasModel: Bool { agent.provider.isBailian && !agent.provider.apiKey.isEmpty }
@@ -94,6 +95,8 @@ struct ChatMessage: Codable, Identifiable {
     var text: String
     var date = Date()
     var attachments: [ContextAttachment]?
+    // Local control messages must not be replayed as prompts during sync.
+    var memoryCommand: Bool?
 }
 struct Conversation: Codable, Identifiable {
     var id = UUID()
@@ -188,7 +191,7 @@ struct SessionReply: Decodable {
 
 enum AppRoute: Hashable {
     #if os(iOS)
-    case look, icons, growth, memory(UUID)
+    case diagnostics, look, icons, growth, memory(UUID)
     #endif
     case settings, computer, connectors, attachments, modelSettings, runtimeSettings, desktopSettings, advancedSettings
     case connector(PhoneCapability)
@@ -254,4 +257,26 @@ extension ToolActivity {
         default: return name.replacingOccurrences(of: "_", with: " ")
         }
     }
+}
+import Combine
+import OSLog
+
+/// Only record fixed stage names, elapsed time and numeric errors. Never log payloads or URLs.
+@MainActor final class DeviceLog: ObservableObject {
+    static let shared = DeviceLog()
+    private let logger = Logger(subsystem: "thyme", category: "diagnostics")
+    private static let key = "thyme.diagnostics"
+    @Published private(set) var lines = UserDefaults.standard.stringArray(forKey: key) ?? []
+    func add(_ event: String) {
+        logger.info("\(event, privacy: .public)")
+        lines = Array((lines + [Date().formatted(date: .omitted, time: .standard) + "  " + event]).suffix(150))
+        UserDefaults.standard.set(lines, forKey: Self.key)
+    }
+    func failure(_ stage: String, _ error: Error) {
+        add("\(stage)失败 (\((error as NSError).code))")
+    }
+    func elapsed(_ stage: String, _ start: Date) {
+        add("\(stage) · \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+    }
+    func clear() { lines = []; UserDefaults.standard.removeObject(forKey: Self.key) }
 }

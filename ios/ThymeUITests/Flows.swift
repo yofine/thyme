@@ -67,7 +67,7 @@ final class Flows: XCTestCase {
       windowSnap("configWide")
       tap("Outer")
       windowSnap("configOuter")
-      XCTAssertEqual(app.secureTextFields.count, 2)
+      XCTAssertEqual(app.secureTextFields.count, 3)
     }
   }
   private var appDeviceIsLarge: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -219,18 +219,76 @@ final class Flows: XCTestCase {
     XCTAssertEqual(draft.value as? String, "保留原稿")
     app.staticTexts["好，那周三就是写作日了。"].press(forDuration: 0.8)
     tap("朗读")
-    tap("去设置")
-    XCTAssertTrue(app.secureTextFields["填写百炼密钥"].waitForExistence(timeout: 3))
+    XCTAssertFalse(app.alerts["语音功能需要百炼 Token Plan"].exists)
+    if app.buttons["停止朗读"].exists { tap("停止朗读") }
+    XCTAssertTrue(app.buttons["语音输入"].waitForExistence(timeout: 5))
   }
   func testComposerFocus() {
-    launch("chat")
+    continueAfterFailure = false
+    app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-thymeUI", "chat", "-resetThymeUI", "-composerTest"]
+    app.launch()
     let field = app.textFields.firstMatch
     let restingY = field.frame.midY
+    XCTAssertTrue(app.buttons["发送"].isHittable)
+    let trailingX = app.buttons["发送"].frame.midX
+    let micX = app.buttons["语音输入"].frame.midX
+    XCTAssertLessThan(micX, trailingX)
+    snap("idleComposer")
+    tap("发送")
+    XCTAssertFalse(app.buttons["关闭提示"].exists)
+    XCTAssertFalse(app.buttons["停止所有任务"].exists)
     field.tap()
     field.typeText("草稿")
     snap("focused")
+    XCTAssertTrue(app.buttons["语音输入"].isHittable)
+    XCTAssertEqual(app.buttons["语音输入"].frame.midX, micX, accuracy: 1)
+    XCTAssertEqual(app.buttons["发送"].frame.midX, trailingX, accuracy: 1)
+    XCTAssertEqual(field.frame.midY, app.buttons["发送"].frame.midY, accuracy: 2)
     XCTAssertLessThanOrEqual(field.frame.midY, restingY + 1)
     XCTAssertTrue(app.buttons["添加附件"].isHittable)
+    tap("发送")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+    XCTAssertEqual(field.frame.midY, app.buttons["发送"].frame.midY, accuracy: 2)
+  }
+  func testDesktopConnecting() {
+    continueAfterFailure = false
+    app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-thymeUI", "desk", "-resetThymeUI", "-connectingDesktop"]
+    app.launch()
+    tap("tab2")
+    XCTAssertTrue(app.activityIndicators["desktopViewport"].waitForExistence(timeout: 3))
+    XCTAssertTrue(app.buttons["云电脑设置"].isEnabled)
+    XCTAssertTrue(app.buttons["缩放"].isHittable)
+    XCTAssertTrue(app.buttons["左键"].exists)
+    XCTAssertFalse(app.buttons["左键"].isEnabled)
+    XCTAssertLessThan(app.activityIndicators["desktopViewport"].frame.midY, app.buttons["缩放"].frame.minY)
+    snap("connecting")
+    tap("tab0")
+    tap("tab2")
+    XCTAssertTrue(app.buttons["触控板"].isHittable)
+  }
+  func testSharedDesktopWhileBusy() {
+    continueAfterFailure = false
+    app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-thymeUI", "desk", "-resetThymeUI", "-sharedBusy"]
+    app.launch()
+    tap("tab2")
+    XCTAssertTrue(app.buttons["左键"].isHittable)
+    XCTAssertFalse(app.buttons["接管云电脑"].exists)
+    XCTAssertFalse(app.buttons["结束"].exists)
+    tap("键盘")
+    XCTAssertTrue(app.buttons["ctrl+l"].isEnabled)
+    tap("触控板")
+    tap("tab0")
+    tap("tab2")
+    XCTAssertTrue(app.buttons["左键"].isHittable)
+    tap("tab0")
+    tap("对话历史")
+    XCTAssertTrue(app.buttons["对话历史"].waitForNonExistence(timeout: 3))
+    tap("新对话")
+    XCTAssertTrue(app.buttons["发送"].waitForExistence(timeout: 3))
+    XCTAssertFalse(app.buttons["停止所有任务"].exists)
+    tap("设置")
+    tap("运行日志")
+    XCTAssertTrue(app.buttons["清空"].exists)
   }
   func testDesktopLayout() {
     launch("desk")
@@ -252,6 +310,121 @@ final class Flows: XCTestCase {
     tap("结束")
     XCTAssertTrue(app.staticTexts["已断开"].waitForExistence(timeout: 3))
     XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '空闲'")).firstMatch.exists)
+  }
+  func testBackgroundComposer() {
+    continueAfterFailure = false
+    app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-thymeUI", "chat", "-resetThymeUI", "-backgroundOnly"]
+    app.launch()
+    XCTAssertTrue(app.buttons["发送"].waitForExistence(timeout: 4))
+    XCTAssertFalse(app.buttons["停止所有任务"].exists)
+    XCTAssertTrue(app.buttons["发送"].isHittable)
+    XCTAssertFalse(app.staticTexts.containing(NSPredicate(format:"label CONTAINS '后台任务'")).firstMatch.exists)
+    let field = app.textFields.firstMatch
+    field.tap()
+    field.typeText("草稿")
+    XCTAssertTrue(app.buttons["发送"].isEnabled)
+    tap("对话历史")
+    tap("新对话")
+    XCTAssertTrue(app.buttons["发送"].isHittable)
+    tap("对话历史")
+    app.buttons.containing(NSPredicate(format: "label BEGINSWITH '周三写作'")).firstMatch.tap()
+    XCTAssertEqual(field.value as? String, "草稿")
+    XCTAssertTrue(app.buttons["发送"].isEnabled)
+  }
+  func testReturnWithDraft() {
+    continueAfterFailure = false
+    app.launchArguments = [
+      "-AppleLanguages", "(zh-Hans)", "-thymeUI", "desk", "-resetThymeUI", "-largeHistory", "-sharedBusy",
+    ]
+    app.launch()
+    tap("对话历史")
+    app.buttons.containing(NSPredicate(format: "label BEGINSWITH '长对话'")).firstMatch.tap()
+    let field = app.textFields.firstMatch
+    let tail = app.staticTexts["长对话结束"].firstMatch
+    XCTAssertTrue(tail.wait(for: \.isHittable, toEqual: true, timeout: 3))
+    field.tap()
+    field.typeText("未发出的草稿")
+    if !app.buttons["tab2"].exists {
+      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.44))
+      let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
+      start.press(forDuration: 0.08, thenDragTo: end)
+    }
+    snap("before-cloud")
+    tap("tab2")
+    XCTAssertTrue(app.buttons["触控板"].waitForExistence(timeout: 3))
+    tap("tab0")
+    snap("after-cloud")
+    XCTAssertEqual(field.value as? String, "未发出的草稿")
+    XCTAssertTrue(tail.wait(for: \.isHittable, toEqual: true, timeout: 3))
+    field.tap()
+    tap("设置")
+    tap("返回")
+    XCTAssertTrue(tail.wait(for: \.isHittable, toEqual: true, timeout: 3))
+    XCTAssertEqual(field.value as? String, "未发出的草稿")
+  }
+  func testReturnWhileReplying() {
+    continueAfterFailure = false
+    app.launchArguments = [
+      "-AppleLanguages", "(zh-Hans)", "-thymeUI", "desk", "-resetThymeUI", "-largeHistory",
+      "-sharedBusy", "-composerTest", "-replyOnSend",
+    ]
+    app.launch()
+    tap("对话历史")
+    app.buttons.containing(NSPredicate(format: "label BEGINSWITH '长对话'")).firstMatch.tap()
+    let field = app.textFields.firstMatch
+    XCTAssertTrue(app.staticTexts["长对话结束"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 3))
+    field.tap()
+    field.typeText("百里香怎么养")
+    tap("发送")
+    tap("tab2")
+    XCTAssertTrue(app.buttons["触控板"].waitForExistence(timeout: 3))
+    tap("tab0")
+    XCTAssertTrue(app.staticTexts["百里香怎么养"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 3))
+    XCTAssertTrue(app.buttons["停止所有任务"].exists)
+    XCTAssertTrue(app.buttons["发送"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '天气回暖'")).firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 3))
+  }
+  func testSwitchLarge() {
+    continueAfterFailure = false
+    app.launchArguments = [
+      "-AppleLanguages", "(zh-Hans)", "-thymeUI", "chat", "-resetThymeUI", "-largeHistory",
+    ]
+    app.launch()
+    func select(_ name: String, search: Bool = false) {
+      tap("对话历史")
+      if search { app.textFields["搜索对话"].tap() }
+      app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch.tap()
+      let tail = app.staticTexts[name + "结束"].firstMatch
+      XCTAssertTrue(tail.wait(for: \.isHittable, toEqual: true, timeout: 3))
+      XCTAssertFalse(app.buttons["最新消息"].exists)
+    }
+    app.textFields.firstMatch.tap()
+    select("长对话", search: true)
+    app.swipeDown()
+    let latest = app.buttons["最新消息"]
+    XCTAssertTrue(latest.waitForExistence(timeout: 2))
+    XCTAssertEqual(latest.frame.midX, app.frame.midX, accuracy: 1)
+    let earlier = app.staticTexts["养护记录 54"].firstMatch
+    for _ in 0..<7 {
+      if earlier.exists { break }
+      app.swipeDown(velocity: .fast)
+    }
+    XCTAssertTrue(earlier.waitForExistence(timeout: 3))
+    latest.tap()
+    XCTAssertTrue(app.staticTexts["长对话结束"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 3))
+    app.swipeDown()
+    XCTAssertTrue(latest.waitForExistence(timeout: 2))
+    tap("对话历史")
+    XCTAssertTrue(app.buttons["返回"].wait(for: \.isHittable, toEqual: true, timeout: 2))
+    tap("返回")
+    XCTAssertTrue(latest.wait(for: \.isHittable, toEqual: true, timeout: 2))
+    select("短对话")
+    select("长对话")
+    tap("tab1")
+    tap("tab0")
+    XCTAssertTrue(app.staticTexts["长对话结束"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 3))
+    select("新侧聊", search: true)
+    select("长对话")
   }
   func testBranch() {
     launch("branch")
@@ -352,33 +525,35 @@ final class Flows: XCTestCase {
     XCTAssertTrue(
       (app.textFields.firstMatch.value as? String)?.contains("xiaoyuzhoufm.com") == true)
   }
-  func testWater() {
-    launch("chat")
-    snap("chat")
-    let msg = app.staticTexts["以后每周三下午都留给我写作吧"].firstMatch
-    XCTAssertTrue(msg.waitForExistence(timeout: 3))
-    msg.press(forDuration: 1.2)
-    snap("hold")
-    tap("生成记忆气泡")
-    tap("以后每周三下午都留给我写作吧")
-    snap("review")
-    XCTAssertTrue(app.buttons["浇灌 thyme"].isHittable)
-    tap("浇灌 thyme")
-    Thread.sleep(forTimeInterval: 1.1)
-    snap("water")
-    launch("chat", reset: false)
+  func testMemoryWithoutWatering() {
+    // Exercise only the saved state UI. Network extraction is tested separately.
+    continueAfterFailure = false
+    app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-thymeUI", "blank", "-resetThymeUI", "-savedMemory"]
+    app.launch()
+    XCTAssertTrue(app.buttons["设置"].firstMatch.waitForExistence(timeout: 6))
+    launch(reset: false)
     tap("tab1")
-    snap("saved")
-    let memory = app.buttons.containing(NSPredicate(format: "label CONTAINS '每周三'")).firstMatch
-    XCTAssertTrue(memory.waitForExistence(timeout: 3))
-    memory.tap()
-    snap("detail")
+    let bubble = app.buttons["memoryBubble-0"]
+    XCTAssertTrue(bubble.waitForExistence(timeout: 4))
+    XCTAssertEqual(bubble.label, "拿铁换燕麦奶。")
+    XCTAssertFalse(app.switches["自动记忆"].exists)
+    bubble.tap()
+    XCTAssertTrue(app.buttons["忘记这条记忆"].waitForExistence(timeout: 4))
     tap("编辑")
-    snap("editMemory")
     tap("完成")
     tap("忘记这条记忆")
     tap("忘记")
-    XCTAssertTrue(app.staticTexts["长按对话中的消息，生成记忆气泡"].waitForExistence(timeout: 3))
+    XCTAssertTrue(bubble.waitForNonExistence(timeout: 3))
+    XCTAssertTrue(app.staticTexts["聊到你的习惯和偏好时，记忆会出现在这里。"].waitForExistence(timeout: 3))
+  }
+  func testChatActionsDoNotCreateMemories() {
+    launch("chat")
+    let msg = app.staticTexts["以后每周三下午都留给我写作吧"].firstMatch
+    XCTAssertTrue(msg.waitForExistence(timeout: 3))
+    msg.press(forDuration: 1.2)
+    XCTAssertTrue(app.buttons["复制"].waitForExistence(timeout: 3))
+    XCTAssertFalse(app.buttons["生成记忆气泡"].exists)
+    XCTAssertTrue(app.buttons["删除"].isHittable)
   }
   func testBailianPreset() {
     launch()
@@ -387,7 +562,7 @@ final class Flows: XCTestCase {
     XCTAssertFalse(app.staticTexts["服务地址"].exists)
     XCTAssertFalse(app.staticTexts["接口协议"].exists)
     XCTAssertEqual(app.textFields.count, 0)
-    XCTAssertEqual(app.secureTextFields.count, 2)
+    XCTAssertEqual(app.secureTextFields.count, 3)
     let model = app.buttons["bailianModel"].firstMatch
     XCTAssertTrue(model.label.contains("qwen3.8-flash"))
     let key = app.secureTextFields.element(boundBy: 0)
@@ -409,6 +584,30 @@ final class Flows: XCTestCase {
     tap("tab2")
     XCTAssertTrue(app.buttons["配置云电脑"].exists)
   }
+  func testSearchConfiguration() {
+    launch()
+    tap("设置")
+    tap("模型与云电脑")
+    let search = app.secureTextFields.element(boundBy: 2)
+    XCTAssertTrue(app.staticTexts["火山引擎"].exists)
+    search.tap()
+    search.typeText("test-search")
+    tap("保存")
+    tap("模型与云电脑")
+    XCTAssertFalse(app.buttons["保存"].isEnabled)
+    XCTAssertTrue(app.buttons["清除搜索密钥"].exists)
+    let model = app.secureTextFields.element(boundBy: 0)
+    model.tap()
+    model.typeText("sk-sp-test")
+    tap("保存")
+    tap("模型与云电脑")
+    tap("清除搜索密钥")
+    tap("保存")
+    tap("模型与云电脑")
+    XCTAssertFalse(app.buttons["清除搜索密钥"].exists)
+    XCTAssertTrue(app.staticTexts["Token Plan"].exists)
+    XCTAssertFalse(app.buttons["保存"].isEnabled)
+  }
   func testOnlyCloud() {
     launch()
     tap("设置")
@@ -420,7 +619,8 @@ final class Flows: XCTestCase {
     tap("返回")
     tap("tab2")
     XCTAssertTrue(app.staticTexts["未启动"].exists)
-    tap("配置模型")
+    XCTAssertFalse(app.buttons["配置模型"].exists)
+    tap("云电脑设置")
     XCTAssertFalse(app.buttons["保存"].isEnabled)
     let model = app.secureTextFields.element(boundBy: 0)
     model.tap()
@@ -435,7 +635,7 @@ final class Flows: XCTestCase {
     tap("设置")
     tap("模型与云电脑")
     let fields = app.secureTextFields
-    XCTAssertEqual(fields.count, 2)
+    XCTAssertEqual(fields.count, 3)
     XCTAssertFalse(app.buttons["保存"].isEnabled)
     for i in 0..<2 {
       let field = fields.element(boundBy: i)
@@ -448,7 +648,7 @@ final class Flows: XCTestCase {
     snap("editing")
     XCTAssertFalse(app.staticTexts["桌面模板"].exists)
     XCTAssertFalse(app.staticTexts["地域"].exists)
-    XCTAssertEqual(app.secureTextFields.count, 2)
+    XCTAssertEqual(app.secureTextFields.count, 3)
     tap("返回")
     tap("返回")
     tap("tab2")

@@ -4,6 +4,7 @@ import { configure, defineDoc, defineSignal, defineExtension, defineTask, define
 import { Type } from '@sinclair/typebox';
 import { deckSchema, presentationRules, saveDeck, type DeckRef } from './presentation.js';
 import type { ImageContent } from '@earendil-works/pi-ai';
+import { searchDispatchSection } from './web-search.js';
 import { letterSection } from './letter-to-thyme.js';
 
 const rules = `你是 thyme 的后台子 Agent，只有这次委派的上下文。只完成指定任务，不再委派。在委派范围内直接调用已启用的工具，无需逐步确认。可通过 message_parent 主动报告关键进度，缺少必要信息时用 question 请求答复并等待。最终结果直接回答，会自动回传。不要重复报告，返回简短结果、证据和未完成项。
@@ -66,7 +67,7 @@ type Step = { phase: 'start' } | { phase: 'create' } | { phase: 'work'; child: C
   | { phase: 'report'; text: string; deck?: DeckRef };
 const done = { status: 'terminal', outcome: { status: 'completed', result: null } } as const;
 
-export function subagents(dir: string, general: Extension, desktop: Extension | undefined, stop: (id: TaskId) => Promise<unknown>) {
+export function subagents(dir: string, general: Extension, desktop: Extension | undefined, stop: (id: TaskId) => Promise<unknown>, memory: Extension) {
   const presentation = defineExtension({ name: 'thyme.presentation', tools: [defineTool({
     name: 'render_deck', replay: 'safe', parameters: deckSchema,
     description: 'Render all slides and speaker notes to one offline HTML presentation. Plain text only. The app delivers the file automatically.',
@@ -99,8 +100,8 @@ export function subagents(dir: string, general: Extension, desktop: Extension | 
         const child = await tx.createConversation({ ownership: { kind: 'task', taskId: job.id } });
         queue.jobs[job.id].child = child.id;
         const ppt = job.input.kind === 'presentation';
-        await configure(tx, child.id, { extensions: [ppt ? presentation : cloud ? desktop! : general, mailbox],
-          instructions: rules + (ppt ? presentationRules : cloud ? desktopRules : ''), maxTurns: 16 });
+        await configure(tx, child.id, { extensions: [ppt ? presentation : cloud ? desktop! : general, mailbox, memory],
+          instructions: rules + (ppt ? presentationRules : cloud ? desktopRules : ''), thinkingLevel: 'medium', maxTurns: 16 });
         const text = [job.input.task, ...(queue.jobs[job.id].queued ?? [])].join('\n');
         return { status: 'running', checkpoint: { phase: 'work', child: child.id, input: { key: 'job:' + job.id, text } } };
       }, ctx),
@@ -112,7 +113,8 @@ export function subagents(dir: string, general: Extension, desktop: Extension | 
         const current = job.state.checkpoint.input;
         const content = current.key === 'job:' + job.id && job.input.images?.length
           ? [{ type: 'text' as const, text: current.text }, ...job.input.images] : current.text;
-        const submission = await child.submit({ type: 'input', content, requestId: current.key }, ctx);
+        const submission = await child.submit({ type: 'input', content, requestId: current.key,
+          entry: { kind: 'thyme.user', data: current.key } }, ctx);
         const result = await submission.wait(ctx);
         await runtime.commit(async tx => {
           const route = (await tx.doc(Queue, runtime.conversationId)).jobs[job.id];
@@ -211,8 +213,9 @@ export function subagents(dir: string, general: Extension, desktop: Extension | 
       return output(delivered ? '已投递补充要求。' : '任务已结束或答复已过期，未投递。');
     },
   });
-  // Only the parent conversation loads this extension. Keep the letter out of child prompts.
-  const dispatchers = defineExtension({ name: 'thyme.dispatch', sections: [letterSection, {
+  // Assignment instructions belong only to the parent, never to a worker.
+  const dispatchers = defineExtension({ name: 'thyme.dispatch',
+    sections: [letterSection, ...(general.tools?.some(t => t.name === 'web_search') ? [searchDispatchSection] : []), {
     key: 'presentation-jobs',
     render: async ({ read, conversationId }, ctx) => {
       const queue = await read.snapshot(Queue, conversationId, ctx);

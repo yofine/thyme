@@ -50,9 +50,11 @@
     }
     @ScaledMetric(relativeTo: .body) private var actionHeight: CGFloat = 46
     @EnvironmentObject var store: AppStore
-    @EnvironmentObject var garden: Garden
     @FocusState private var focus: Bool
     @State private var follow = true
+    private static let pageSize = 16
+    @State private var firstLoaded: UUID?
+    @State private var previousTop: UUID?
     let stream: ReplyStream
     @State private var reading = false
     @State private var provisional = ChatMessage(role: "user", text: "")
@@ -66,7 +68,7 @@
           CircleControl(icon: "sidebar.left", label: "对话历史") {
             focus = false
             store.openHistory()
-          }.disabled(store.activeWork)
+          }
           Spacer()
           CircleControl(icon: "gearshape", label: "设置") {
             focus = false
@@ -84,10 +86,6 @@
         } else {
           transcript
         }
-        if let progress = store.backgroundProgress, store.backgroundJobs > 0 {
-          Text(verbatim: progress).font(.footnote).foregroundStyle(Theme.secondary)
-            .lineLimit(1).padding(.horizontal, 19).accessibilityLabel("后台进度，" + progress)
-        }
         if let e = store.error {
           HStack {
             Text(e).font(.footnote).lineLimit(4)
@@ -99,15 +97,10 @@
         composer
       }
       .onAppear { stream.read(store, reduced: reduced) }
-      .onChange(of: store.activeID) { _, _ in
-        voice.cancel()
-        stream.read(store, reduced: reduced)
-      }
       .onChange(of: store.messages.map { StreamMessageKey(id: $0.id, text: $0.text) }) { _, _ in
         stream.read(store, reduced: reduced)
       }
       .onChange(of: store.busy) { _, _ in stream.read(store, reduced: reduced) }
-      .onChange(of: store.canStop) { _, _ in stream.read(store, reduced: reduced) }
       .onChange(of: store.pendingPrompt) { _, prompt in
         if prompt != nil { provisional = ChatMessage(role: "user", text: "") }
         stream.read(store, reduced: reduced)
@@ -116,7 +109,13 @@
     }
     var body: some View {
       conversation
-        .onDisappear { stream.pause(); voice.cancel() }
+        .onDisappear {
+          if store.tab != 0 || !store.navigationPath.isEmpty { stream.pause() }
+          voice.cancel()
+        }
+        .onChange(of: store.showingHistory) { _, open in
+          if open { voice.cancel() }
+        }
         .onChange(of: scene) { _, phase in if phase == .background { voice.cancel() } }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
           voice.cancel()
@@ -135,7 +134,7 @@
             GeometryReader { g in
               let frame = g[anchor]
               let available = g.size.height
-              let count: CGFloat = m.role == "assistant" ? 6 : 5
+              let count: CGFloat = m.role == "assistant" ? 5 : 4
               let height = min(count * actionHeight + 4, available - 18)
               let above = frame.minY - 12 - height
               let below = frame.maxY + 12
@@ -182,7 +181,9 @@
         let playing = voice.speaking == m.id
         row(playing ? "停止朗读" : "朗读", playing ? "stop.circle" : "speaker.wave.2") {
           if playing { voice.cancel() }
-          else { withAudio { voice.read(m, using: $0) } }
+          else {
+            voice.read(m, using: ChatStorage.fixture == nil ? TokenPlanAudio(store.config.agent.provider) : nil)
+          }
         }.disabled(voice.dictating)
       }
       Divider()
@@ -191,15 +192,10 @@
         focus = true
       }
       Divider()
-      row("生成记忆气泡", "leaf") {
-        garden.suggest(m, source: store.current)
-        store.tab = 1
-      }
-      Divider()
       row("转发", "arrowshape.turn.up.right") { forwarding = m }
       Divider()
       row("删除", "trash") { removing = m }.foregroundStyle(Theme.warning).disabled(
-        store.activeWork)
+        store.currentWork)
     }
     func row(_ text: String, _ icon: String, action: @escaping () -> Void) -> some View {
       Button {
@@ -227,25 +223,58 @@
         )
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+    private func pageStart(_ messages: [ChatMessage]) -> Int {
+      let recent = max(0, messages.count - Self.pageSize)
+      if let firstLoaded, let index = messages.firstIndex(where: { $0.id == firstLoaded }) {
+        return min(index, recent)
+      }
+      if let target = store.focusMessage, let index = messages.firstIndex(where: { $0.id == target }) {
+        return min(recent, max(0, index - Self.pageSize / 2))
+      }
+      return recent
+    }
+    private func loadEarlier(_ messages: [ChatMessage], before start: Int) {
+      guard start > 0, previousTop == nil else { return }
+      follow = false
+      previousTop = messages[start].id
+      firstLoaded = messages[max(0, start - Self.pageSize)].id
+    }
+    private func rows(_ messages: [ChatMessage], in range: Range<Int>) -> some View {
+      ForEach(Array(zip(range, messages[range])), id: \.1.id) { index, m in
+        let prev = index > 0 ? messages[index - 1] : nil
+        let stamp = prev.map { separated($0, m) } ?? true
+        let same = prev?.role == m.role && !stamp
+        let next = index + 1 < messages.count ? messages[index + 1] : nil
+        VStack(spacing: 0) {
+          if stamp {
+            Text(m.date.thymeTime)
+              .font(.footnote).foregroundStyle(Theme.secondary).padding(
+                .top, index == 0 ? 12 : 27
+              ).padding(.bottom, 10)
+          }
+          bubble(m, grouped: next.map { $0.role == m.role && !separated(m, $0) } ?? false)
+            .padding(.top, same ? 6 : stamp ? 5 : 12)
+        }.id(m.id)
+      }
+    }
     var transcript: some View {
       ScrollViewReader { proxy in
         ScrollView {
-          LazyVStack(spacing: 0) {
+          VStack(spacing: 0) {
             let messages = store.messages
-            ForEach(Array(messages.enumerated()), id: \.element.id) { index, m in
-              let prev = index > 0 ? messages[index - 1] : nil
-              let stamp = prev.map { separated($0, m) } ?? true
-              let same = prev?.role == m.role && !stamp
-              let next = index + 1 < messages.count ? messages[index + 1] : nil
-              if stamp {
-                Text(m.date.thymeTime)
-                  .font(.footnote).foregroundStyle(Theme.secondary).padding(
-                    .top, index == 0 ? 12 : 27
-                  ).padding(.bottom, 10)
+            // Measure a page of real bubbles. Estimated Markdown heights can
+            // leave the bottom anchor outside the transcript after a tab switch.
+            let start = pageStart(messages)
+            if start > 0 {
+              if #available(iOS 18, *) {
+                Color.clear.frame(height: 2).onScrollVisibilityChange { visible in
+                  if visible { loadEarlier(messages, before: start) }
+                }
+              } else {
+                Button("更早的消息") { loadEarlier(messages, before: start) }.padding()
               }
-              bubble(m, grouped: next.map { $0.role == m.role && !separated(m, $0) } ?? false)
-                .padding(.top, same ? 6 : stamp ? 5 : 12).id(m.id)
             }
+            rows(messages, in: start..<messages.count)
             if let p = store.pendingPrompt {
               let stamp = messages.last.map { separated($0, provisional) } ?? true
               if stamp {
@@ -274,34 +303,40 @@
             }
             Color.clear.frame(height: 12).id("end")
           }.padding(.horizontal, 19)
-            .onGeometryChange(for: CGFloat.self) {
-              $0.size.height
-            } action: { _ in
-              if follow { proxy.scrollTo("end", anchor: .bottom) }
-            }
         }.scrollDismissesKeyboard(.interactively)
           .modifier(ReadingPosition(follow: $follow, reading: $reading))
           .onAppear {
+            let messages = store.messages
+            if let first = messages.dropFirst(pageStart(messages)).first { firstLoaded = first.id }
             if let id = store.focusMessage {
               follow = false
               proxy.scrollTo(id, anchor: .center)
               store.focusMessage = nil
-            } else {
+            } else if #unavailable(iOS 18.0) {
               proxy.scrollTo("end", anchor: .bottom)
             }
           }
+          .onChange(of: firstLoaded) { _, _ in
+            guard let previousTop else { return }
+            proxy.scrollTo(previousTop, anchor: .top)
+            self.previousTop = nil
+          }
           .onChange(of: store.pendingPrompt) { _, v in
-            if v != nil {
+            if v != nil && !follow {
               follow = true
               proxy.scrollTo("end", anchor: .bottom)
             }
           }
-          .onGeometryChange(for: CGFloat.self) {
-            $0.size.height
-          } action: { _ in
-            if follow { proxy.scrollTo("end", anchor: .bottom) }
+          .onChange(of: store.messages.last?.id) { _, _ in
+            if store.messages.last?.role == "user" && !follow {
+              follow = true
+              proxy.scrollTo("end", anchor: .bottom)
+            }
           }
-          .overlay(alignment: .bottomTrailing) {
+          .onChange(of: store.messages.last?.text) { _, _ in
+            if #unavailable(iOS 18.0), follow { proxy.scrollTo("end", anchor: .bottom) }
+          }
+          .overlay(alignment: .bottom) {
             if !follow {
               CircleControl(icon: "arrow.down", label: "最新消息") {
                 follow = true
@@ -330,7 +365,7 @@
         }
         Group {
           if m.text.isEmpty {
-            if !store.busy && m.attachments?.isEmpty != false { Text(store.current?.status ?? "已停止").font(.caption) }
+            if let status = store.current?.status, ["已停止", "失败"].contains(status), m.attachments?.isEmpty != false { Text(status).font(.caption) }
           } else if !mine {
             AssistantText(source: m.text, ink: stream.inks[m.id])
           } else {
@@ -357,15 +392,14 @@
       .accessibilityAction(named: "消息操作") {
         if !pending && stream.inks[m.id] == nil { pressed = m }
       }
-      .padding(mine ? .leading : .trailing, 37).frame(
+      .padding(.leading, mine ? 37 : 0).frame(
         maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
-    var showStop: Bool {
-      store.canStop
-        && (!store.canSend
-          || (store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && store.attachments.isEmpty))
+    private var hasContent: Bool {
+      !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !store.attachments.isEmpty
     }
+    private var showStop: Bool { store.busy && !hasContent }
+    private var sendEnabled: Bool { hasContent && store.canSend }
     var composer: some View {
       VStack(spacing: 0) {
         if let reply = store.reply {
@@ -403,7 +437,7 @@
         } else {
           textComposer
         }
-      }.lens(0.81, radius: 27).padding(.horizontal, 17).padding(.top, 7).padding(
+      }.lens(0.81, radius: 27).geometryGroup().padding(.horizontal, 17).padding(.top, 7).padding(
         .bottom, 14)
     }
     private func withAudio(_ action: (TokenPlanAudio) -> Void) {
@@ -434,35 +468,34 @@
                 }
               }
         } else {
-          CircleControl(icon: "mic", label: "语音输入") {
-            focus = false
-            withAudio { client in
-              voice.record(using: client) { [weak store] text in
-                guard let store else { return }
-                if let last = store.draft.last, !last.isWhitespace { store.draft += " " }
-                store.draft += text
-              }
-            }
-          }
+          CircleControl(icon: "mic", label: "语音输入", action: dictate)
         }
+        let tint = Color(hex: Season.tones[Season.current(season)])
         Button {
           if showStop { store.stop() } else { send() }
         } label: {
-          Image(systemName: showStop ? "stop.fill" : "arrow.up").font(
-            .system(size: 18, weight: .semibold)
-          )
-          .foregroundStyle(.white).frame(width: 38, height: 38).background(
-            Color(hex: Season.tones[Season.current(season)]), in: Circle()
-          )
-          .frame(width: 44, height: 44)
-        }.accessibilityLabel(showStop ? "停止所有任务" : "发送")
+          Image(systemName: showStop ? "stop.fill" : "arrow.up")
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 38, height: 38)
+            .background(tint, in: Circle())
+            .frame(width: 44, height: 44)
+        }.buttonStyle(.plain).contentTransition(.identity)
+          .accessibilityLabel(showStop ? "停止所有任务" : "发送")
       }.padding(5)
     }
+    private func dictate() {
+      focus = false
+      withAudio { client in
+        voice.record(using: client) { [weak store] text in
+          guard let store else { return }
+          if let last = store.draft.last, !last.isWhitespace { store.draft += " " }
+          store.draft += text
+        }
+      }
+    }
     func send() {
-      guard !voice.dictating, store.canSend,
-        !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          || !store.attachments.isEmpty
-      else { return }
+      guard !voice.dictating, sendEnabled else { return }
       focus = false
       voice.cancel()
       store.send()
@@ -473,17 +506,19 @@
     @Binding var reading: Bool
     @ViewBuilder func body(content: Content) -> some View {
       if #available(iOS 18, *) {
-        content.onScrollPhaseChange { _, phase, context in
-          reading = phase == .interacting || phase == .decelerating
-          if reading {
-            let g = context.geometry
-            follow = g.visibleRect.maxY >= g.contentSize.height - 16
+        content.defaultScrollAnchor(.bottom, for: .initialOffset)
+          .defaultScrollAnchor(follow ? .bottom : nil, for: .sizeChanges)
+          .onScrollPhaseChange { _, phase, context in
+            reading = phase == .interacting || phase == .decelerating
+            if reading {
+              let g = context.geometry
+              follow = g.visibleRect.maxY >= g.contentSize.height - 16
+            }
+          }.onScrollGeometryChange(for: Bool.self) { g in
+            g.visibleRect.maxY >= g.contentSize.height - 16
+          } action: { _, bottom in
+            if (reading || bottom) && follow != bottom { follow = bottom }
           }
-        }.onScrollGeometryChange(for: Bool.self) { g in
-          g.visibleRect.maxY >= g.contentSize.height - 16
-        } action: { _, bottom in
-          if reading || bottom { follow = bottom }
-        }
       } else {
         content.simultaneousGesture(
           DragGesture().onChanged { value in
@@ -530,8 +565,14 @@
                     Image(systemName: "checkmark").foregroundStyle(Theme.accent)
                   }
                 }.frame(minHeight: 86).contentShape(Rectangle())
-              }.disabled(store.activeWork)
-                .contextMenu { Button("删除对话", role: .destructive) { deletion = c } }
+              }
+                .contextMenu {
+                  if store.working(c.id) {
+                    Button("停止所有任务", role: .destructive) { store.stop(in: c.id) }
+                  } else {
+                    Button("删除对话", role: .destructive) { deletion = c }
+                  }
+                }
               Divider()
             }
           }.padding(.horizontal, 25)
@@ -544,7 +585,7 @@
       ) { c in
         Button("删除对话", role: .destructive) { store.deleteConversation(c.id) }
       } message: { _ in
-        Text("已浇灌的记忆会保留在本机。")
+        Text("已保存的记忆会保留在本机。")
       }
     }
   }

@@ -99,10 +99,11 @@
       var rest = text[...]
       var parts: [String] = []
       while !rest.isEmpty {
-        let prefix = rest.prefix(400)
+        let limit = parts.isEmpty ? 48 : 128
+        let prefix = rest.prefix(limit)
         var end = prefix.endIndex
         if end != rest.endIndex,
-          let split = prefix.suffix(240).lastIndex(where: { "。！？.!?\n".contains($0) })
+          let split = prefix.suffix(limit * 3 / 4).lastIndex(where: { "。！？.!?，,\n".contains($0) })
         {
           end = rest.index(after: split)
         }
@@ -115,7 +116,7 @@
   }
 
   @MainActor
-  final class ChatVoice: NSObject, ObservableObject, AVAudioRecorderDelegate, AVAudioPlayerDelegate
+  final class ChatVoice: NSObject, ObservableObject, AVAudioRecorderDelegate, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate
   {
     enum Phase: Equatable {
       case idle, requesting
@@ -127,11 +128,15 @@
     @Published private(set) var phase = Phase.idle
     @Published var error: String?
     private var work: Task<Void, Never>?
+    private var speechDownload: URLSession?
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
     private var recordingURL: URL?
     private var onFinish: (() -> Void)?
     private var playback: CheckedContinuation<Bool, Never>?
+    private let speech = AVSpeechSynthesizer()
+    private var utterance: AVSpeechUtterance?
+    private var playbackTimeout: Task<Void, Never>?
     private var activated = false
     private let session = URLSession(configuration: .ephemeral)
 
@@ -158,6 +163,8 @@
     }
 
     func cancel() {
+      speechDownload?.invalidateAndCancel()
+      speechDownload = nil
       work?.cancel()
       work = nil
       onFinish = nil
@@ -166,6 +173,8 @@
       recorder = nil
       if let recordingURL { try? FileManager.default.removeItem(at: recordingURL) }
       recordingURL = nil
+      utterance = nil
+      if speech.isSpeaking { speech.stopSpeaking(at: .immediate) }
       player?.delegate = nil
       player?.stop()
       player = nil
@@ -256,36 +265,94 @@
       }
     }
 
-    func read(_ message: ChatMessage, using client: TokenPlanAudio) {
+    func read(_ message: ChatMessage, using client: TokenPlanAudio?) {
       cancel()
+      let parts = TokenPlanAudio.passages(message.text)
+      guard !parts.isEmpty else { return }
       phase = .loading(message.id)
       work = Task {
+        let start = Date()
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 10
+        guard !Task.isCancelled else { return }
+        let download = URLSession(configuration: config)
+        speechDownload = download
+        var next: Task<Data, Error>?
+        defer { next?.cancel(); download.invalidateAndCancel() }
+        func fetch(_ index: Int) -> Task<Data, Error>? {
+          guard let client, index < parts.count else { return nil }
+          return Task { try await client.synthesize(parts[index], session: download) }
+        }
+        next = fetch(0)
         do {
-          for part in TokenPlanAudio.passages(message.text) {
+          for (index, part) in parts.enumerated() {
             try Task.checkCancellation()
             phase = .loading(message.id)
-            let data = try await client.synthesize(part, session: session)
+            var audio: AVAudioPlayer?
+            if let request = next {
+              do {
+                let data = try await request.value
+                try Task.checkCancellation()
+                audio = try AVAudioPlayer(data: data)
+                next = fetch(index + 1)
+              } catch {
+                try Task.checkCancellation()
+                DeviceLog.shared.failure("朗读 · 在线合成", error)
+                next = nil
+              }
+            }
             try Task.checkCancellation()
             if !activated { try activate(.playback) }
-            let output = try AVAudioPlayer(data: data)
-            player = output
-            output.delegate = self
+            if index == 0 {
+              DeviceLog.shared.elapsed(audio == nil ? "朗读 · 系统语音" : "朗读 · 首段就绪", start)
+            }
             phase = .playing(message.id)
             let success = await withCheckedContinuation { continuation in
               playback = continuation
-              if !output.play() { finishPlayback(false) }
+              let duration = audio?.duration ?? Double(part.count) * 0.6
+              playbackTimeout = Task {
+                do { try await Task.sleep(for: .seconds(duration + 5)) } catch { return }
+                finishPlayback(false)
+              }
+              if let audio {
+                player = audio
+                audio.delegate = self
+                if !audio.play() { finishPlayback(false) }
+              } else {
+                player = nil
+                let line = AVSpeechUtterance(string: part)
+                line.voice = AVSpeechSynthesisVoice(language: part.contains { $0.isASCII == false } ? "zh-CN" : "en-US")
+                utterance = line
+                speech.delegate = self
+                speech.speak(line)
+              }
             }
             try Task.checkCancellation()
-            guard success else { return fail("无法播放语音，请重试。") }
+            guard success else {
+              DeviceLog.shared.add("朗读 · 播放中断")
+              return fail("无法播放语音，请重试。")
+            }
           }
+          DeviceLog.shared.elapsed("朗读 · 播放完成", start)
           cancel()
         } catch {
-          if !Task.isCancelled { fail((error as? APIError)?.localizedDescription ?? "朗读失败，请重试。") }
+          if !Task.isCancelled {
+            DeviceLog.shared.failure("朗读", error)
+            fail("朗读失败，请重试。")
+          }
         }
       }
     }
 
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish line: AVSpeechUtterance) {
+      Task { @MainActor in
+        if self.utterance === line { self.finishPlayback(true) }
+      }
+    }
+
     private func finishPlayback(_ success: Bool) {
+      playbackTimeout?.cancel()
+      playbackTimeout = nil
       playback?.resume(returning: success)
       playback = nil
     }

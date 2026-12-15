@@ -56,3 +56,33 @@ test('shared desktop stays available across the former cap and releases the lock
     assert.equal(desktop.manualActive, false);
   } finally { await desktop.close(); t.mock.timers.reset(); }
 });
+
+test('touch input gets the next turn and invalidates stale agent clicks without blocking unrelated work', async () => {
+  const { DesktopInput } = await import('../src/desktop.js');
+  const input = new DesktopInput(15);
+  let finish!: () => void;
+  const active = new Promise<void>(resolve => { finish = resolve; });
+  let started!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  const calls: string[] = [];
+  const [computer] = new Desktop(undefined, new Approvals(() => {}), () => {}).tools();
+  const tool = input.coordinate({ ...computer, execute: async id => {
+      calls.push(id);
+      if (id === 'active') { started(); await active; }
+      return { content: [], details: {} };
+    } });
+  const first = tool.execute('active', { action: 'observe' });
+  await ready;
+  const stale = assert.rejects(tool.execute('stale', { action: 'click' }), /重新观察/);
+  const touch = input.user(async () => { calls.push('touch'); });
+  finish();
+  await first; await touch;
+  const stop = new AbortController();
+  const pending = tool.execute('cancelled', { action: 'screenshot' }, stop.signal);
+  stop.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  await stale;
+  await tool.execute('fresh', { action: 'screenshot' });
+  await tool.execute('click', { action: 'click' });
+  assert.deepEqual(calls, ['active', 'touch', 'fresh', 'click']);
+});
